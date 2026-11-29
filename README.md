@@ -1,64 +1,68 @@
-# UT Dining Desktop — v0.1.0
+# UT Dining Desktop — v0.2
 
-A Python/PySide6 reservation assistant for the University of Tehran dining portal. This is the initial preview release: offline-tested, but not live-validated against the university portal.
+ابزار دسکتاپ مستقل برای مدیریت رزرو هفتگی ناهار و شام سلف مکمل دانشگاه تهران. این پروژه وابسته به دانشگاه نیست. فقط برای حساب خودتان و مطابق مقررات سامانه استفاده کنید.
 
-## Windows quick start
+## نصب و اجرا
 
-1. Install Python 3.11 or 3.12 from https://www.python.org/downloads/ (enable the Python launcher). Extract the entire ZIP into a normal folder.
-2. Double-click \`run_windows.bat\`. It creates a private virtual environment, installs dependencies and launches the GUI. Internet access is needed for dependency installation.
-3. Enter your **current** university username and password and click **Save to OS keyring**. Use a changed password if your HAR contained the old password. The app does not contain any captured credentials.
-4. Click **Sign in / load groups**. Select the intended dining account if prompted (the portal can offer multiple accounts).
-5. Choose the group, restaurant, wallet and week; click **Load menu**. Review the price and balance (IRR). Meal dates are Gregorian; the week heading is the portal's Persian calendar text. The known meal codes 1 and 3 are shown as lunch and dinner; other codes are shown unchanged.
-6. Tick meals in the last column. Select a date/time in **your computer's local timezone** and click **Schedule selected**, or click **Reserve selected now** for available meals. Review the confirmation before proceeding. Known-price disabled meals can be scheduled for later but won't be submitted while disabled.
-7. Keep the computer awake, connected, and the app open. The queue is in memory. Click **Stop / clear queue** to stop subsequent actions. A transmitted request cannot be recalled.
+در ویندوز Python 3.11 یا 3.12 را نصب کنید و فایل `run_windows.bat` را اجرا کنید. در اولین اجرا وابستگی‌ها در محیط مجازی محلی نصب می‌شوند.
 
-Alternatively, in a terminal in the extracted folder:
+در سایر سیستم‌ها:
 
-\`\`\`powershell
-py -3.12 -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
-.venv\Scripts\python.exe main.py
-\`\`\`
+```bash
+python -m venv .venv
+# Linux/macOS: source .venv/bin/activate
+# Windows: .venv\Scripts\activate
+python -m pip install -r requirements.txt
+python main.py
+```
 
-On Linux/macOS, use \`python3 -m venv .venv\`, \`.venv/bin/python -m pip install -r requirements.txt\`, and \`.venv/bin/python main.py\`. A functioning native OS keyring is required (no plaintext fallback).
+یک Keyring بومی سیستم‌عامل لازم است. رمز عبور یا کوکی را در فایل یا خط فرمان قرار ندهید.
 
-## Behavior and settings
+## نحوه استفاده
 
-- 80-second HTTP timeout (per HTTPX network operation, not a strict deadline for the entire workflow).
-- 5-second minimum retry delay, exponential backoff capped at 60 seconds; up to 7 attempts per meal, including failed preparation attempts.
-- Single worker and one submission at a time; each retry refreshes the reservation page, group/restaurant and menu. No parallel request flooding.
-- Automatic reauthentication during reads; after first account selection, reauthentication matches the same account label. If identity cannot be uniquely matched, stop. Session cookies are reused in memory, not persisted on disk. Credentials stay in the OS vault; each new app launch may need account selection.
-- A single quantity, regular meals without option or diet selectors; cancellation, top-up, customized meals and purchases beyond the approved price are intentionally unsupported.
-- Stop on insufficient balance, increased price, unavailable meal, 429, unrecognized response or other safety condition. After an explicit nonfinancial failure, refresh and retry. A timeout, lost response, unexpected redirect or HTTP 5xx during submission is **ambiguous**: check twice (after 5 and 10 seconds), accept confirmed success, otherwise stop for manual review instead of risking a duplicate transaction. A 200 response alone is not success.
-- Stop clears the remaining queue if a job fails. Scheduled selections and logs are not persisted across restarts. Multiple app instances and concurrent use of the official portal are not coordinated; run only one instance and avoid simultaneous manual bookings.
+۱. نام کاربری و رمز عبور را در برنامه وارد و با دکمه «ذخیره امن» در Keyring ذخیره کنید. سپس وارد سامانه شوید و حساب تغذیه خود را انتخاب کنید.
 
-The portal's actual behavior during peak traffic, cookie lifetime, and error messages have not been independently observed. No CAPTCHA bypass or rate-limit bypass is implemented. Use only your own account, subject to university usage rules.
+۲. ناهار یا شام، کیف پول و هفته جاری یا هفته آینده را انتخاب کنید. نام رستوران‌ها کوتاه نمایش داده می‌شود. یک یا چند رستوران را تیک بزنید و با جابه‌جایی یا دکمه‌های اولویت، ترتیب را مشخص کنید.
 
-## Project files
+۳. «پیش‌نمایش» اختیاری است و فقط ظرفیت و قیمت‌های فعلی را می‌خواند؛ رزروی ایجاد نمی‌کند. برای رزرو واقعی، «رزرو هفته» یا «زمان‌بندی» را انتخاب و تأیید کنید. ساعت اجرا به وقت تهران است؛ بازه انتخابی شنبه تا جمعه است و روزهای گذشته کنار گذاشته می‌شوند.
 
-- \`auth.py\`: SSO authorization-code login, anti-forgery fields, account selection, credential vault.
-- \`client.py\`: HTTP client, group/restaurant discovery, current/next week, HTML parsing, exact regular-meal submission format.
-- \`scheduler.py\`: serialized reservation workflow, verification, bounded retries.
-- \`ui.py\`: desktop GUI and in-memory timed queue, background worker, status log.
-- \`models.py\`, \`config.py\`, \`main.py\`: data types, defaults and entry point.
-- \`tests/test_core.py\`: offline unit tests using synthetic HTML and HTTP mocks.
+۴. برنامه را باز و کامپیوتر را بیدار نگه دارید. قبل از شروع، رزروهای قبلی خود را بررسی کنید و هنگام اجرا هم‌زمان از سایت دستی رزرو نکنید. گزارش هر روز در پایان نمایش داده می‌شود.
 
-## Verification
+## رفتار موتور رزرو
 
-Run the offline test suite:
+- ابتدا همه روزهای هفته برای رستوران اول بررسی می‌شوند؛ سپس فقط روزهای باقی‌مانده برای رستوران دوم و سایر اولویت‌ها. یک دور کامل اولویت‌ها انجام می‌شود؛ برنامه بی‌نهایت تکرار نمی‌کند.
+- تاریخ واقعی در داخل برنامه نگهداری می‌شود و رابط کاربری فقط روز هفته را نشان می‌دهد.
+- برای هر رستوران یک بار منو بارگذاری می‌شود و بعد از پاسخ موفق از منوی به‌روز همان پاسخ استفاده می‌شود. به‌روزرسانی اضافی پیش از هر ارسال انجام نمی‌شود.
+- موجودی اعلام‌شده توسط سایت برای هر وعده جداگانه بررسی می‌شود. هزینه هفتگی کامل از پیش شرط نیست. اولین گزینه قابل پشتیبانی و دارای اعتبار کافی در ترتیب سایت انتخاب می‌شود. گزینه‌های سفارشی، لغو و افزایش اعتبار پشتیبانی نمی‌شوند.
+- اگر ظرفیت یک رستوران موجود نباشد یا تلاش‌های صریح ناموفق تمام شود، روز به اولویت بعدی منتقل می‌شود؛ شکست یک روز، سایر روزها را متوقف نمی‌کند.
+- اگر پاسخ ارسال رزرو گم شود، دو بار وضعیت بررسی می‌شود. اگر نتیجه واقعاً نامشخص بماند، همان روز «نیازمند بررسی» ثبت می‌شود و سایر روزها ادامه می‌یابند. برای همان روز رزرو دیگری بدون تأیید قطعی ارسال نمی‌شود؛ این یک محدودیت محافظت از پرداخت در برابر رزرو تکراری است.
+- خطاهای صریح غیرمالی با تأخیر افزایشی و تعداد محدود تلاش بازیابی می‌شوند. HTTP 429 باعث توقف می‌شود. برنامه هیچ محدودیت سایت یا چالش احراز هویت را دور نمی‌زند.
+- نشست و کوکی‌ها در حافظه نگهداری می‌شوند. پس از انقضا ورود خودکار در همان حساب انجام می‌شود، اگر حساب به‌صورت یکتا قابل شناسایی باشد. رمز عبور فقط در Keyring است.
+- اجرای هم‌زمان چند نسخه محلی با قفل فایل جلوگیری می‌شود. رزروهای قبلی رستوران‌های خارج از فهرست ممکن است دیده نشوند؛ برنامه استعلام اضافه برای تشخیص رزرو دستی انجام نمی‌دهد.
+- زمان‌بندی در حافظه است؛ بسته شدن برنامه آن را از بین می‌برد. توقف درخواست جاری را از سرور پس نمی‌گیرد.
 
-\`\`\`bash
+### تنظیمات
+
+| تنظیم | گزینه‌ها | پیش‌فرض |
+|---|---|---|
+| انتظار پاسخ سایت | سریع، معمولی، صبور، صبر زیاد | صبور (۸۰ ثانیه در هر عملیات شبکه) |
+| فاصله تلاش مجدد | سریع، متعادل، با فاصله بیشتر | سریع (حداقل ۵ ثانیه) |
+| تعداد تلاش | ۱ تا ۲۰ برای هر روز و رستوران | ۷ |
+
+تأخیر افزایشی حداکثر ۶۰ ثانیه است. مدت انتظار HTTPX مهلت هر عملیات شبکه است، نه مهلت کل چرخه رزرو.
+
+## توسعه و تست
+
+- `auth.py`: ورود SSO و Keyring
+- `client.py`: کلاینت HTTP و تجزیه HTML سامانه
+- `priority.py`: موتور اولویت هفتگی و پیش‌نمایش بدون رزرو
+- `scheduler.py`: منطق رزرو تک‌وعده‌ای قدیمی و توابع مشترک
+- `preferences.py`: روزهای فارسی، تقویم هفته، ساعت تهران و نام رستوران‌ها
+- `ui.py`: رابط PySide6، کارگر پس‌زمینه و زمان‌بندی
+- `tests/`: تست آفلاین با پاسخ‌های ساختگی
+
+```bash
 python -m unittest discover -s tests -v
-\`\`\`
+```
 
-The development test suite contains 15 offline tests. During development, the uploaded HAR was parsed locally: all 15 observed menu/reservation HTML responses and the group/wallet catalog parsed successfully. Tests cover duplicate mobile/desktop controls, stable meal identity, observed payload format, account selection and reauthentication, seven-attempt limit, price/balance safety, ambiguous responses, cancellation of queued work and unexpected redirects. No HAR, password, token, or live cookie is bundled.
-
-No actual login or reservation was made during development. The GUI was syntax-checked, but PySide6 and keyring were unavailable in the build environment, so their runtime operation and real portal compatibility must be verified on your machine.
-
-## Evidence and known limitations
-
-The API routes used here are observed in the capture: \`/Reserves\`, \`/Reserves/GetRestaurantByPersonGroup\`, \`/Reserves/GetReservePage\`, \`/Reserves/GetCurrentReservePage\`, \`/Reserves/GetNextReservePage\`, \`/Reserves/Index\`. Auth uses the observed \`/\` entry point, SSO \`/ApiContainer.SSO.RCL1/Account/login\` and dining \`/Account/OAuth2UserSelectReturn\`. The application follows server redirects and reads fresh anti-forgery and selection values. It doesn't hardcode captured accounts, session values, authorization codes or a list of restaurant IDs. The meal matching rule excludes the reservation row identifier and DOM UUID; it was checked against captured before/after HTML but must be verified against future portal changes. Failure responses were not present in the HAR; retry handling for explicit failures was tested with mock responses and is conservative. If the site layout or ID format changes the app will stop rather than guess.
-
-## Release status
-
-This is an initial preview release for source review and local testing. It is not a guarantee of successful booking. Validate login, menu parsing, and any real booking with care before relying on scheduled reservations.
+این نسخه روی تست‌های آفلاین بررسی شده است؛ ورود، پرداخت واقعی و اجرای GUI در محیط سازنده تأیید نشده‌اند. در شرایط پرترافیک یا در صورت تغییر سامانه، عملکرد تضمین نمی‌شود. هیچ فایل ضبط شبکه، اطلاعات ورود، حساب شخصی یا نشست ذخیره‌شده در پروژه منتشر نشده است.

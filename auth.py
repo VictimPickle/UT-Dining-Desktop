@@ -43,7 +43,7 @@ def guard(request):
 
 def new_http():
     return httpx.Client(timeout=httpx.Timeout(TIMEOUT),follow_redirects=True,max_redirects=15,
-                        event_hooks={'request':[guard]},headers={'User-Agent':'Mozilla/5.0 UT-Dining-Desktop/0.1'},trust_env=True)
+                        event_hooks={'request':[guard]},headers={'User-Agent':'Mozilla/5.0 UT-Dining-Desktop/0.2'},trust_env=True)
 
 def checked(r):
     if r.status_code != 200: raise PortalError(f'Authentication returned HTTP {r.status_code}.')

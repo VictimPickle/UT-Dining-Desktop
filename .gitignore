@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.har
+*.sqlite*
+*.db
+*.log
+.env
+.env.*
+config/browser_profile/
+logs/
+*.zip

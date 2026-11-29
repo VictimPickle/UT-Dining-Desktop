@@ -46,3 +46,13 @@ class Job:
     name: str
     price_cap: int
     wallet: str
+
+@dataclass(frozen=True)
+class WeeklyJob:
+    group: str
+    wallet: str
+    restaurants: tuple[tuple[str, str], ...]
+    dates: tuple[date, ...]
+    timeout: int = 80
+    retry_delay: int = 5
+    attempts: int = 7
