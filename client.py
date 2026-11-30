@@ -1,6 +1,7 @@
 import re
 from datetime import date
 from pathlib import Path
+from time import monotonic
 from urllib.parse import urlencode
 import httpx
 from auth import Auth, soup, credential_scope
@@ -48,17 +49,27 @@ def parse_catalog(html):
     return ([(n['value'],n.get_text(' ',strip=True)) for n in g.select('option[value]')],[(n['value'],n.get_text(' ',strip=True)) for n in w.select('option[value]')])
 
 class Client:
-    def __init__(self,auth=None): self.auth=auth or Auth(); self.http=self.auth.http
+    def __init__(self,auth=None):
+        self.auth=auth or Auth(); self.http=self.auth.http
+        self.request_log = lambda _: None
     def reservation_journal(self):
         return LocalJournal(Path.home() / ".ut-dining-desktop" / (credential_scope() + ".json"))
 
     def request(self,method,path,data=None,write=False):
         headers={}
         if method=='POST': headers={'Origin':BASE,'Referer':BASE+'/Reserves','X-Requested-With':'XMLHttpRequest','Content-Type':'application/x-www-form-urlencoded; charset=UTF-8'}
+        # Only log the known endpoint, method, elapsed time, and status/type.
+        # Never log headers, form data, URLs containing queries, or responses.
+        endpoint = path.split('?', 1)[0]
+        self.request_log(f'HTTP شروع | {method} {endpoint}')
+        started = monotonic()
         try: r=self.http.request(method,BASE+path,content=urlencode(data) if data else None,headers=headers,follow_redirects=not write)
-        except (httpx.TimeoutException,httpx.TransportError):
-            if write: raise UncertainWrite('Reservation response lost; server may still be processing.') from None
-            raise TemporaryError('Network request failed or timed out.') from None
+        except httpx.TransportError as exc:
+            kind = type(exc).__name__
+            self.request_log(f'HTTP خطا | {method} {endpoint} | {kind} | {monotonic()-started:.1f}s')
+            if write: raise UncertainWrite(f'Reservation response unknown ({kind}); server may still be processing.') from None
+            raise TemporaryError(f'Network request failed ({kind}).') from None
+        self.request_log(f'HTTP پایان | {method} {endpoint} | {r.status_code} | {monotonic()-started:.1f}s')
         if r.status_code==429:
             # Stop rather than speculate about the server's permitted retry interval.
             raise StopJob('Server rate limit (429); stopped. Retry manually later.')

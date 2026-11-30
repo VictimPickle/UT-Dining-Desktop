@@ -219,7 +219,7 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(len(p.submits),1)
             self.assertEqual(selected.results[DAYS[0]].status,'نیازمند بررسی')
             self.assertIsNotNone(LocalJournal(path).get('l',DAYS[0]))
-            self.assertEqual(pauses,[5])
+            self.assertEqual(pauses,[POLL_SECONDS])
 
 
 if __name__ == '__main__': unittest.main()

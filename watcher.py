@@ -16,6 +16,9 @@ MAX_VERIFY_CYCLES = 6
 TERMINAL = {'رزرو شده', 'گذشته', 'نیازمند بررسی'}
 NETWORK = (TemporaryError, httpx.TransportError)
 
+class ReservationDeferred(TemporaryError):
+    """An uncertain write requires a cooldown across all meal groups."""
+
 @dataclass
 class Task:
     plan: WeeklyJob
@@ -48,6 +51,8 @@ class Watcher:
         self.update, self.notify, self.status = update, notify, status
         self.opened = False
         self.journal = journal
+        if hasattr(client, "request_log"):
+            client.request_log = log
 
     def snapshot(self, tasks):
         self.update([(t.label, dict(t.results)) for t in tasks])
@@ -118,18 +123,9 @@ class Watcher:
 
     def reconcile(self, t, day, rest, label):
         self.record(t, day, 'نیازمند بررسی', label, 'پاسخ رزرو قطعی نیست؛ ارسال مجدد ممنوع است.')
-        # One immediate verification, then read-only checks in later cycles.
-        self.pause(t.plan.retry_delay)
-        try:
-            self.client.catalog()
-            menu = self.read_menu(t, rest)
-        except NETWORK as exc:
-            self.log(f'بررسی نتیجه ناموفق: {type(exc).__name__}')
-            return None
-        if any(m.reserved for m in self.options(menu, day)):
-            self.record(t, day, 'رزرو شده', label)
-            self.clear_write(t, day)
-        return menu
+        # The portal may still be processing the payment. Do not send further
+        # reads or writes in this sweep. The next cycle checks pending writes.
+        raise ReservationDeferred('پاسخ قطعی نیست؛ توقف موقت همه رزروها تا بررسی بعدی.')
 
     def followup(self, t):
         # Group pending dates by restaurant; one menu read verifies many days.
@@ -140,7 +136,8 @@ class Watcher:
                 continue
             t.pending[day] = (rest, label, count + 1)
             active.setdefault(rest, []).append((day, label))
-        if not active: return
+        if not active: return True
+        verified = True
         self.log(f'{t.label}: بررسی مجدد نتیجه رزروهای نامشخص؛ بدون ارسال رزرو')
         try:
             self.client.catalog()
@@ -151,11 +148,13 @@ class Watcher:
                         self.record(t, day, 'رزرو شده', label)
                         self.clear_write(t, day)
         except NETWORK as exc:
+            verified = False
             self.log(f'خطای موقت در بررسی نتیجه: {type(exc).__name__}')
         for day, (rest, label, count) in list(t.pending.items()):
             if count >= MAX_VERIFY_CYCLES:
                 t.pending.pop(day)
                 self.log(f'{t.label} | {day_name(day)} | نتیجه همچنان نامشخص؛ بررسی دستی لازم است.')
+        return verified
 
     def reserve(self, t, day, rest, label, menu):
         p = t.plan
@@ -193,7 +192,8 @@ class Watcher:
                 self.record(t, day, 'نیازمند بررسی', label, 'خطای ارسال؛ وضعیت را در سامانه بررسی کنید.')
                 raise
             if any(m.key.day not in p.dates or m.key.restaurant != rest for m in result.meals.values()):
-                self.record(t, day, 'نیازمند بررسی', label, 'پاسخ نامعتبر'); return None
+                self.record(t, day, 'نیازمند بررسی', label, 'پاسخ نامعتبر')
+                raise ReservationDeferred('پاسخ رزرو با هفته یا رستوران مطابقت ندارد؛ توقف موقت.')
             self.log(f'پاسخ ثبت رزرو پس از {monotonic()-started:.1f} ثانیه')
             found = result.meals.get(job.key)
             if found and found.reserved:
@@ -290,7 +290,10 @@ class Watcher:
                 completed_sweeps = []
                 for t in tasks:
                     self.check_stop()
-                    if not preview and t.pending: self.followup(t)
+                    if not preview and t.pending and not self.followup(t):
+                        self.log('بررسی وضعیت ناموفق؛ ارسال رزرو تا چرخه بعدی متوقف است.')
+                        self.snapshot(tasks)
+                        break
                     if t.finished:
                         self.snapshot(tasks)
                         continue
@@ -300,6 +303,12 @@ class Watcher:
                         self.sweep(t, preview)
                         t.recovery_failures = 0
                         completed_sweeps.append(t)
+                    except ReservationDeferred as exc:
+                        # Do not let another restaurant or meal group submit
+                        # during the same cycle after a missing write response.
+                        self.log(str(exc))
+                        self.snapshot(tasks)
+                        break
                     except NETWORK as exc:
                         t.recovery_failures += 1
                         self.log(f'{t.label}: خطای موقت شبکه یا سرور ({type(exc).__name__})؛ بازیابی ارتباط.')

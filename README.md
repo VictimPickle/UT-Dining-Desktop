@@ -53,7 +53,7 @@ On Windows, use `.venv\Scripts\activate` instead of `source .venv/bin/activate`.
 5. Keep the computer awake, connected to the internet, and the application running. Use the tray icon to reopen the window, stop the operation or quit completely. When there is no system tray, closing the window exits the application.
 6. Review the final report for each selected day and meal, especially any ambiguous outcome. Check existing reservations in the official portal before starting, and do not book manually during an automated run.
 
-The interface remains in Persian. All calendar and log times use Tehran time.
+The interface remains in Persian. All calendar and log times use Tehran time. Reservation endpoint logs include the HTTP method, endpoint path, elapsed time, HTTP status or transport error class. They omit request bodies, response bodies, headers, cookies and query strings.
 
 ## How reservation monitoring works
 
@@ -61,7 +61,7 @@ The application sends sequential read requests to the existing university menu e
 
 An enabled, unreserved option in the target week signals observed availability. Once this is observed, completed priority passes finish and remaining unavailable days are reported; temporary network failures resume on the next five-minute cycle. If all options are absent or disabled, the portal does not reliably distinguish an unopened window from sold-out capacity, so monitoring continues until availability appears, selected days expire, or the user stops it. The shared opening signal assumes supplementary restaurants open together. A five-minute polling interval does not guarantee immediate detection.
 
-Lunch and dinner requests are serialized. Confirmed and ambiguous reservations are not resubmitted within the same operation. After a lost or uncertain response, the app performs an immediate read-only verification after the configured retry delay, then up to six additional five-minute verification cycles if needed. An unresolved write is recorded locally before submission and is never automatically replayed, even after restarting the application or changing restaurant priorities. If it remains unresolved, check the official portal manually; absence of a confirmed reservation is not proof that the original request failed. Explicit non-financial failures use bounded retries, and HTTP 429 stops the operation rather than circumventing the portal's rate limit. Prices and wallet balance are checked per meal. Only ordinary single-quantity meals are supported; cancellation, top-up and customized food options are not supported.
+Lunch and dinner requests are serialized. Confirmed and ambiguous reservations are not resubmitted within the same operation. After a lost or uncertain response, the app pauses all new reservation submissions until the next five-minute cycle. It performs read-only verification for up to six cycles; if verification fails due to a temporary network error, it does not submit more reservations during that cycle. An unresolved write is recorded locally before submission and is never automatically replayed, even after restarting the application or changing restaurant priorities. If it remains unresolved, check the official portal manually; absence of a confirmed reservation is not proof that the original request failed. Explicit non-financial failures use bounded retries, and HTTP 429 stops the operation rather than circumventing the portal's rate limit. Prices and wallet balance are checked per meal. Only ordinary single-quantity meals are supported; cancellation, top-up and customized food options are not supported.
 
 ### Retry settings
 
@@ -89,7 +89,7 @@ Explicit-failure retry delays grow up to 60 seconds. Temporary read or session-r
 python -m unittest discover -s tests -v
 ```
 
-The previous desktop version was successfully used for a real university meal reservation. The current main branch passes 66 offline tests covering authentication, parsing, priority passes, polling, dual-meal plans, expired-session recovery, menu navigation, delayed confirmation, outage recovery, bounded retries and local write-ahead protection across restarts. A live high-traffic test of the previous revision failed to confirm any reservations; the revised recovery workflow has not yet been tested against the live portal under those conditions. Native GUI and macOS runtime testing remain pending.
+The previous desktop version was successfully used for a real university meal reservation. The current main branch passes 72 offline tests covering authentication, parsing, priority passes, polling, dual-meal plans, expired-session recovery, menu navigation, delayed confirmation, outage recovery, bounded retries and local write-ahead protection across restarts. A live high-traffic test of the previous revision failed to confirm any reservations; the revised recovery workflow has not yet been tested against the live portal under those conditions. Native GUI and macOS runtime testing remain pending.
 
 **Disclaimer:** Successful reservation is not guaranteed under race conditions, high traffic, limited capacity or university portal errors.
 
