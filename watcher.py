@@ -2,6 +2,8 @@
 from dataclasses import dataclass, field
 from threading import Event
 from datetime import timedelta
+from math import ceil
+from time import monotonic, time
 import httpx
 from models import Job, WeeklyJob, PortalError, TemporaryError, UncertainWrite, StopJob
 from preferences import today, week_start, day_name
@@ -49,7 +51,20 @@ class Watcher:
         if self.stop.is_set(): raise StopJob('توقف توسط کاربر')
 
     def pause(self, seconds):
-        if self.stop.wait(seconds): self.check_stop()
+        if seconds != POLL_SECONDS:
+            if self.stop.wait(seconds): self.check_stop()
+            return
+        deadline = monotonic() + seconds
+        wall_deadline = time() + seconds
+        while True:
+            self.check_stop()
+            remaining = min(deadline - monotonic(), wall_deadline - time())
+            if remaining <= 0:
+                return
+            left = ceil(remaining)
+            self.status(f'در انتظار؛ بررسی بعدی: {left // 60:02d}:{left % 60:02d}')
+            if self.stop.wait(min(1.0, remaining)):
+                self.check_stop()
 
     def read_menu(self, task, rest, group=None):
         self.check_stop()
@@ -58,7 +73,9 @@ class Watcher:
         if p.dates[0] == start: mode = 'current'
         elif p.dates[0] == start + timedelta(days=7): mode = 'next'
         else: raise StopJob('هفته انتخابی خارج از بازه است.')
+        self.log(f'دریافت منو | گروه {group or p.group} | رستوران {rest} | {mode}')
         menu = self.client.menu(group or p.group, rest, mode)
+        self.log(f'پاسخ منو دریافت شد | رستوران {rest} | {len(menu.meals)} گزینه')
         if any(m.key.day not in p.dates or m.key.restaurant != rest for m in menu.meals.values()):
             raise StopJob('پاسخ سایت با هفته یا رستوران انتخابی مطابقت ندارد.')
         return menu
@@ -198,14 +215,19 @@ class Watcher:
     def run(self, tasks, wait=True, preview=False):
         if not tasks or len({t.plan.group for t in tasks}) != len(tasks) or len({t.plan.dates for t in tasks}) != 1:
             raise ValueError('Select distinct meal groups')
+        cycle = 0
         try:
             while not all(t.finished for t in tasks):
                 self.check_stop()
+                cycle += 1
+                if wait and not preview:
+                    self.log(f'شروع بررسی شماره {cycle}')
                 completed_sweeps = []
                 for t in tasks:
                     if t.finished: continue
                     self.check_stop()
                     self.status(f'بررسی {t.label}')
+                    self.log(f'{t.label}: شروع دریافت وضعیت سامانه')
                     try:
                         self.sweep(t, preview)
                         completed_sweeps.append(t)
@@ -217,6 +239,8 @@ class Watcher:
                                 if old.status == 'در انتظار': self.record(t, day, 'خطای موقت')
                     self.snapshot(tasks)
                 if not preview and wait and not self.opened and not all(t.finished for t in tasks):
+                    self.status('بررسی ظرفیت سایر رستوران‌ها')
+                    self.log('شروع بررسی ظرفیت سایر رستوران‌ها')
                     try: self.probe(tasks)
                     except NETWORK: self.log('بررسی سایر رستوران‌ها ناموفق بود.')
                 if self.opened and not preview:
@@ -228,7 +252,9 @@ class Watcher:
                 if not wait or preview: break
                 if not all(t.finished for t in tasks):
                     self.status('در انتظار؛ بررسی بعدی پس از ۵ دقیقه')
+                    self.log(f'پایان بررسی شماره {cycle}؛ بررسی بعدی پس از ۵ دقیقه')
                     self.pause(POLL_SECONDS)
+                    self.log('مهلت انتظار تمام شد؛ شروع بررسی مجدد')
         except PortalError as exc:
             self.log(str(exc)); self.notify('عملیات متوقف شد؛ گزارش را بررسی کنید.')
             for t in tasks:
