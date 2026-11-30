@@ -24,6 +24,11 @@ def credentials():
     if not u or not p: raise PortalError('Save credentials first.')
     return u,p
 
+def credential_scope():
+    username = vault().get_password(SERVICE, 'username')
+    if not username: raise PortalError('Save credentials first.')
+    return hashlib.sha256(username.strip().casefold().encode()).hexdigest()
+
 def forget_credentials():
     k=vault()
     for key in ('username','password'):
@@ -56,6 +61,17 @@ class Auth:
         self.http=http or new_http(); self.account_hash=None; self.pending=None
     def reset(self):
         self.http.cookies.clear(); self.account_hash=None; self.pending=None
+    def reauthenticate(self):
+        # Expired cookies can make begin() mistake a stale landing page for a session.
+        # Keep the account fingerprint; reset() would lose the selected account.
+        self.http.cookies.clear()
+        self.pending = None
+        expected = self.account_hash
+        self._selection_confirmed = False
+        self.begin()
+        if expected is not None and (not self._selection_confirmed or self.account_hash != expected):
+            raise PortalError('Previously selected dining account could not be confirmed; sign in manually.')
+
     def begin(self):
         self.pending=None
         r=self.http.get(BASE+'/'); s=checked(r)
@@ -94,3 +110,4 @@ class Auth:
         if r.url.host!='dining2.ut.ac.ir' or not r.url.path.lower().startswith(('/userhome','/reserves')):
             raise PortalError('Dining account selection not confirmed.')
         self.account_hash=self.fingerprint(label)
+        self._selection_confirmed = True

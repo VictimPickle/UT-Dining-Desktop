@@ -16,7 +16,7 @@ This is an independent community project, not affiliated with the University of 
 
 ## Getting started
 
-Install Python **3.11 or 3.12** from [python.org](https://www.python.org/downloads/), then download and extract the source archive from [Releases](https://github.com/VictimPickle/UT-Dining-Desktop/releases).
+Install Python **3.11 or 3.12** from [python.org](https://www.python.org/downloads/), then download and extract the [current source archive](https://github.com/VictimPickle/UT-Dining-Desktop/archive/refs/heads/main.zip). The original v0.3.0 release archive does not include subsequent reliability fixes.
 
 ### Windows
 
@@ -49,7 +49,7 @@ On Windows, use `.venv\Scripts\activate` instead of `source .venv/bin/activate`.
 1. Save your university username and password securely in the app, then sign in and choose your dining account if prompted.
 2. Select your wallet, target week, preferred days and desired meal types.
 3. Check and reorder your lunch and dinner restaurants independently. Unchecked restaurants are never booked.
-4. Choose **Preview** (`پیش‌نمایش`) to inspect current availability without submitting any reservation, **Reserve now** (`رزرو اکنون`) for an immediate pass, or **Wait for reservations** (`انتظار برای رزرو`) to monitor availability.
+4. Choose **Preview** (`پیش‌نمایش`) to inspect current availability without submitting any reservation, **Reserve now** (`رزرو اکنون`) for an immediate pass with automatic recovery from temporary outages, or **Wait for reservations** (`انتظار برای رزرو`) to monitor availability.
 5. Keep the computer awake, connected to the internet, and the application running. Use the tray icon to reopen the window, stop the operation or quit completely. When there is no system tray, closing the window exits the application.
 6. Review the final report for each selected day and meal, especially any ambiguous outcome. Check existing reservations in the official portal before starting, and do not book manually during an automated run.
 
@@ -61,7 +61,7 @@ The application sends sequential read requests to the existing university menu e
 
 An enabled, unreserved option in the target week signals observed availability. Once this is observed, completed priority passes finish and remaining unavailable days are reported; temporary network failures resume on the next five-minute cycle. If all options are absent or disabled, the portal does not reliably distinguish an unopened window from sold-out capacity, so monitoring continues until availability appears, selected days expire, or the user stops it. The shared opening signal assumes supplementary restaurants open together. A five-minute polling interval does not guarantee immediate detection.
 
-Lunch and dinner requests are serialized. Confirmed and ambiguous reservations are not resubmitted within the same operation. The application checks ambiguous writes twice and flags unresolved results for manual review. Explicit non-financial failures use bounded retries, and HTTP 429 stops the operation rather than circumventing the portal's rate limit. Prices and wallet balance are checked per meal. Only ordinary single-quantity meals are supported; cancellation, top-up and customized food options are not supported.
+Lunch and dinner requests are serialized. Confirmed and ambiguous reservations are not resubmitted within the same operation. After a lost or uncertain response, the app performs an immediate read-only verification after the configured retry delay, then up to six additional five-minute verification cycles if needed. An unresolved write is recorded locally before submission and is never automatically replayed, even after restarting the application or changing restaurant priorities. If it remains unresolved, check the official portal manually; absence of a confirmed reservation is not proof that the original request failed. Explicit non-financial failures use bounded retries, and HTTP 429 stops the operation rather than circumventing the portal's rate limit. Prices and wallet balance are checked per meal. Only ordinary single-quantity meals are supported; cancellation, top-up and customized food options are not supported.
 
 ### Retry settings
 
@@ -72,13 +72,14 @@ Lunch and dinner requests are serialized. Confirmed and ambiguous reservations a
 | Attempts per day and restaurant | 7 (configurable from 1 to 20) |
 | Availability polling | 5 minutes after a completed check |
 
-Explicit-failure retry delays grow up to 60 seconds. Read recovery after a temporary network/server error uses the next five-minute polling cycle in wait mode. A stop request cannot undo an already transmitted reservation.
+Explicit-failure retry delays grow up to 60 seconds. Temporary read or session-recovery failures use the next five-minute polling cycle in both wait and reserve-now modes. After availability has been observed, or in reserve-now mode, six consecutive failed sweeps per meal group exhaust the recovery budget. Before availability is observed in wait mode, monitoring may continue until selected days expire or the user stops it. Preview does not submit or retry indefinitely. An expired session triggers one fresh login per logical read; if expiration persists, recovery is deferred to the next cycle. Session-dependent menu navigation restarts from the beginning after login. Authentication rejection, inability to confirm the previous account, and server rate limits require manual intervention. A stop request cannot undo an already transmitted reservation.
 
 ## Privacy and security
 
 - No central database, external processing server, telemetry or product account is required.
 - Credentials are stored in the native OS keyring, not in source files or local preferences.
 - Preferences are stored locally through Qt settings; authenticated cookies and active plans remain in memory.
+- Unresolved writes are recorded in a local JSON journal under `~/.ut-dining-desktop/`, scoped by a hash of the saved university username. It stores only the unresolved group/date/restaurant information, not credentials or cookies. Do not delete the journal to force a retry. The journal conservatively applies to all dining accounts associated with the same university username. Active plans do not restart automatically.
 - Only the user's own device communicates with the university portal. HAR captures, credentials, personal account information and session tokens are not included in the repository.
 - A local instance lock helps avoid running multiple app instances; it does not coordinate manual reservations or other devices. Fully quitting the app stops monitoring; saved preferences do not automatically restart a reservation operation.
 
@@ -88,7 +89,7 @@ Explicit-failure retry delays grow up to 60 seconds. Read recovery after a tempo
 python -m unittest discover -s tests -v
 ```
 
-The previous desktop version was successfully used for a real university meal reservation. Version 0.3.0 passes 43 offline tests covering authentication, parsing, priority passes, availability polling, selected days, dual-meal plans, network recovery, retry limits and ambiguous writes. The new GUI and monitoring workflow have not yet been validated during a live high-traffic reservation window.
+The previous desktop version was successfully used for a real university meal reservation. The current main branch passes 66 offline tests covering authentication, parsing, priority passes, polling, dual-meal plans, expired-session recovery, menu navigation, delayed confirmation, outage recovery, bounded retries and local write-ahead protection across restarts. A live high-traffic test of the previous revision failed to confirm any reservations; the revised recovery workflow has not yet been tested against the live portal under those conditions. Native GUI and macOS runtime testing remain pending.
 
 **Disclaimer:** Successful reservation is not guaranteed under race conditions, high traffic, limited capacity or university portal errors.
 
@@ -99,6 +100,7 @@ The previous desktop version was successfully used for a real university meal re
 | `auth.py` | SSO authentication and native keyring integration |
 | `client.py` | HTTP client and portal response parsing |
 | `watcher.py` | Local polling and serialized multi-meal reservation workflow |
+| `recovery.py` | Local atomic journal of unresolved reservation writes |
 | `priority.py`, `scheduler.py` | Existing priority and retry logic; shared helpers |
 | `preferences.py` | Tehran calendar, day names and qualitative settings |
 | `ui.py` | Persian desktop interface, local preferences, notifications and tray |

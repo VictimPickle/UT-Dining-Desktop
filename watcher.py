@@ -11,6 +11,8 @@ from priority import DayResult
 from scheduler import money_error
 
 POLL_SECONDS = 300
+MAX_RECOVERY_FAILURES = 6
+MAX_VERIFY_CYCLES = 6
 TERMINAL = {'رزرو شده', 'گذشته', 'نیازمند بررسی'}
 NETWORK = (TemporaryError, httpx.TransportError)
 
@@ -24,6 +26,8 @@ class Task:
     rejected: set = field(default_factory=set)
     opened: bool = False
     finished: bool = False
+    pending: dict = field(default_factory=dict)
+    recovery_failures: int = 0
 
     def __post_init__(self):
         p = self.plan
@@ -38,11 +42,12 @@ class Task:
 
 class Watcher:
     def __init__(self, client, log=print, stop=None, clock=today, update=lambda _: None,
-                 notify=lambda _: None, status=lambda _: None):
+                 notify=lambda _: None, status=lambda _: None, journal=None):
         self.client, self.log, self.clock = client, log, clock
         self.stop = stop or Event()
         self.update, self.notify, self.status = update, notify, status
         self.opened = False
+        self.journal = journal
 
     def snapshot(self, tasks):
         self.update([(t.label, dict(t.results)) for t in tasks])
@@ -88,20 +93,69 @@ class Watcher:
         t.results[day] = DayResult(status, label, reason)
         self.log(f'{t.label} | {day_name(day)} | {status}')
 
+    def track_write(self, t, day, rest, label):
+        # Write-ahead local journal: a crash before or during submission must not
+        # permit a second payment for a day with an unknown outcome.
+        if self.journal is not None:
+            self.journal.put(t.plan.group, day, rest, label)
+        t.pending[day] = (rest, label, 0)
+
+    def clear_write(self, t, day):
+        if self.journal is not None:
+            self.journal.clear(t.plan.group, day)
+        t.pending.pop(day, None)
+
+    def restore_writes(self, tasks):
+        if self.journal is None: return
+        for t in tasks:
+            for day in t.selected:
+                saved = self.journal.get(t.plan.group, day)
+                if saved is not None:
+                    rest, label = saved
+                    t.pending[day] = (rest, label, 0)
+                    self.record(t, day, 'نیازمند بررسی', label,
+                                'نتیجه ارسال قبلی نامشخص است؛ ارسال مجدد ممنوع است.')
+
     def reconcile(self, t, day, rest, label):
-        # Mark before any read: cancellation, rate limits and connection loss cannot erase ambiguity.
         self.record(t, day, 'نیازمند بررسی', label, 'پاسخ رزرو قطعی نیست؛ ارسال مجدد ممنوع است.')
-        for delay in (t.plan.retry_delay, t.plan.retry_delay * 2):
-            self.pause(delay)
-            try:
-                self.client.catalog()
-                menu = self.read_menu(t, rest)
-            except NETWORK:
+        # One immediate verification, then read-only checks in later cycles.
+        self.pause(t.plan.retry_delay)
+        try:
+            self.client.catalog()
+            menu = self.read_menu(t, rest)
+        except NETWORK as exc:
+            self.log(f'بررسی نتیجه ناموفق: {type(exc).__name__}')
+            return None
+        if any(m.reserved for m in self.options(menu, day)):
+            self.record(t, day, 'رزرو شده', label)
+            self.clear_write(t, day)
+        return menu
+
+    def followup(self, t):
+        # Group pending dates by restaurant; one menu read verifies many days.
+        active = {}
+        for day, (rest, label, count) in list(t.pending.items()):
+            if day < self.clock() or count >= MAX_VERIFY_CYCLES:
+                t.pending.pop(day)  # Keep the durable unresolved record.
                 continue
-            if any(m.reserved for m in self.options(menu, day)):
-                self.record(t, day, 'رزرو شده', label)
-                return menu
-        return None
+            t.pending[day] = (rest, label, count + 1)
+            active.setdefault(rest, []).append((day, label))
+        if not active: return
+        self.log(f'{t.label}: بررسی مجدد نتیجه رزروهای نامشخص؛ بدون ارسال رزرو')
+        try:
+            self.client.catalog()
+            for rest, days in active.items():
+                menu = self.read_menu(t, rest)
+                for day, label in days:
+                    if any(m.reserved for m in self.options(menu, day)):
+                        self.record(t, day, 'رزرو شده', label)
+                        self.clear_write(t, day)
+        except NETWORK as exc:
+            self.log(f'خطای موقت در بررسی نتیجه: {type(exc).__name__}')
+        for day, (rest, label, count) in list(t.pending.items()):
+            if count >= MAX_VERIFY_CYCLES:
+                t.pending.pop(day)
+                self.log(f'{t.label} | {day_name(day)} | نتیجه همچنان نامشخص؛ بررسی دستی لازم است.')
 
     def reserve(self, t, day, rest, label, menu):
         p = t.plan
@@ -127,9 +181,12 @@ class Watcher:
             t.attempts[pair] = used + 1
             self.log(f'{t.label} | {day_name(day)} | {label} | تلاش {used+1}/{p.attempts}')
             job = Job(p.group, rest, meal.key, meal.name, meal.price, p.wallet)
+            self.track_write(t, day, rest, label)
+            started = monotonic()
             try:
                 result = self.client.submit(job, meal)
-            except UncertainWrite:
+            except UncertainWrite as exc:
+                self.log(f'پاسخ نامشخص پس از {monotonic()-started:.1f} ثانیه: {exc}')
                 return self.reconcile(t, day, rest, label)
             except Exception:
                 # A nonstandard response after entering submit may hide a committed write.
@@ -137,10 +194,14 @@ class Watcher:
                 raise
             if any(m.key.day not in p.dates or m.key.restaurant != rest for m in result.meals.values()):
                 self.record(t, day, 'نیازمند بررسی', label, 'پاسخ نامعتبر'); return None
+            self.log(f'پاسخ ثبت رزرو پس از {monotonic()-started:.1f} ثانیه')
             found = result.meals.get(job.key)
             if found and found.reserved:
-                self.record(t, day, 'رزرو شده', label); return result
+                self.record(t, day, 'رزرو شده', label)
+                self.clear_write(t, day)
+                return result
             if result.outcome != 'false': return self.reconcile(t, day, rest, label)
+            self.clear_write(t, day)  # Explicit server failure; the read-before-retry remains.
             if money_error(result.message):
                 t.rejected.add(pair); self.record(t, day, 'اعتبار ناکافی', label); return result
             # Explicit failure: re-read even on final attempt to confirm actual state.
@@ -217,40 +278,49 @@ class Watcher:
             raise ValueError('Select distinct meal groups')
         cycle = 0
         try:
-            while not all(t.finished for t in tasks):
+            if not preview:
+                if self.journal is None and hasattr(self.client, "reservation_journal"):
+                    self.journal = self.client.reservation_journal()
+                self.restore_writes(tasks)
+            while any(not t.finished or t.pending for t in tasks):
                 self.check_stop()
                 cycle += 1
-                if wait and not preview:
+                if not preview:
                     self.log(f'شروع بررسی شماره {cycle}')
                 completed_sweeps = []
                 for t in tasks:
-                    if t.finished: continue
                     self.check_stop()
+                    if not preview and t.pending: self.followup(t)
+                    if t.finished:
+                        self.snapshot(tasks)
+                        continue
                     self.status(f'بررسی {t.label}')
                     self.log(f'{t.label}: شروع دریافت وضعیت سامانه')
                     try:
                         self.sweep(t, preview)
+                        t.recovery_failures = 0
                         completed_sweeps.append(t)
-                    except NETWORK:
-                        self.log(f'{t.label}: خطای موقت شبکه یا سرور؛ بررسی بعدی پس از ۵ دقیقه.')
-                        if not wait or preview:
+                    except NETWORK as exc:
+                        t.recovery_failures += 1
+                        self.log(f'{t.label}: خطای موقت شبکه یا سرور ({type(exc).__name__})؛ بازیابی ارتباط.')
+                        if preview or ((self.opened or not wait) and t.recovery_failures >= MAX_RECOVERY_FAILURES):
                             t.finished = True
                             for day, old in t.results.items():
-                                if old.status == 'در انتظار': self.record(t, day, 'خطای موقت')
+                                if old.status == 'در انتظار': self.record(t, day, 'خطای موقت', reason='بازیابی ارتباط ناموفق بود.')
                     self.snapshot(tasks)
                 if not preview and wait and not self.opened and not all(t.finished for t in tasks):
                     self.status('بررسی ظرفیت سایر رستوران‌ها')
                     self.log('شروع بررسی ظرفیت سایر رستوران‌ها')
                     try: self.probe(tasks)
                     except NETWORK: self.log('بررسی سایر رستوران‌ها ناموفق بود.')
-                if self.opened and not preview:
+                if (self.opened or not wait) and not preview:
                     for t in completed_sweeps:
                         t.finished = True
                         for day, old in t.results.items():
                             if old.status == 'در انتظار': self.record(t, day, 'ناموجود')
                     self.snapshot(tasks)
-                if not wait or preview: break
-                if not all(t.finished for t in tasks):
+                if preview: break
+                if any(not t.finished or t.pending for t in tasks):
                     self.status('در انتظار؛ بررسی بعدی پس از ۵ دقیقه')
                     self.log(f'پایان بررسی شماره {cycle}؛ بررسی بعدی پس از ۵ دقیقه')
                     self.pause(POLL_SECONDS)

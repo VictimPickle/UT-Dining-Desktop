@@ -1,8 +1,10 @@
 import re
 from datetime import date
+from pathlib import Path
 from urllib.parse import urlencode
 import httpx
-from auth import Auth, soup
+from auth import Auth, soup, credential_scope
+from recovery import LocalJournal
 from config import BASE, AUTO_REAUTH
 from models import Meal, MealKey, Menu, PortalError, SessionExpired, TemporaryError, UncertainWrite, StopJob
 
@@ -47,6 +49,9 @@ def parse_catalog(html):
 
 class Client:
     def __init__(self,auth=None): self.auth=auth or Auth(); self.http=self.auth.http
+    def reservation_journal(self):
+        return LocalJournal(Path.home() / ".ut-dining-desktop" / (credential_scope() + ".json"))
+
     def request(self,method,path,data=None,write=False):
         headers={}
         if method=='POST': headers={'Origin':BASE,'Referer':BASE+'/Reserves','X-Requested-With':'XMLHttpRequest','Content-Type':'application/x-www-form-urlencoded; charset=UTF-8'}
@@ -54,23 +59,35 @@ class Client:
         except (httpx.TimeoutException,httpx.TransportError):
             if write: raise UncertainWrite('Reservation response lost; server may still be processing.') from None
             raise TemporaryError('Network request failed or timed out.') from None
-        if r.status_code==401 or r.url.host!='dining2.ut.ac.ir' or r.url.path.lower().startswith('/account/') or 'name="Password"' in r.text and 'name="Username"' in r.text:
-            if write: raise UncertainWrite('Session changed during submission.')
-            raise SessionExpired('Session expired.')
-        if write and 300<=r.status_code<400: raise UncertainWrite('Unexpected redirect during submission.')
         if r.status_code==429:
             # Stop rather than speculate about the server's permitted retry interval.
             raise StopJob('Server rate limit (429); stopped. Retry manually later.')
         if r.status_code>=500:
             if write: raise UncertainWrite(f'HTTP {r.status_code} during submission; outcome unknown.')
             raise TemporaryError(f'Server HTTP {r.status_code}.')
+        if r.status_code==401 or r.url.host!='dining2.ut.ac.ir' or r.url.path.lower().startswith('/account/') or 'name="Password"' in r.text and 'name="Username"' in r.text:
+            if write: raise UncertainWrite('Session changed during submission.')
+            raise SessionExpired('Session expired.')
+        if write and 300<=r.status_code<400: raise UncertainWrite('Unexpected redirect during submission.')
         if r.status_code!=200: raise StopJob(f'Unexpected HTTP {r.status_code}; stopped.')
         return r
-    def read(self,method,path,data=None):
-        try: return self.request(method,path,data)
+    def _read_with_reauth(self, operation, restore_context=False):
+        # At most one fresh login per logical read. A second expiry is transient,
+        # not permission to loop logins or to replay a reservation write.
+        try:
+            return operation()
         except SessionExpired:
             if not AUTO_REAUTH: raise
-            self.auth.begin(); return self.request(method,path,data)
+        try:
+            self.auth.reauthenticate()
+            if restore_context: self.request('GET', '/Reserves')
+            return operation()
+        except (SessionExpired, httpx.TransportError) as exc:
+            raise TemporaryError('Session recovery failed temporarily; retry later.') from exc
+
+    def read(self,method,path,data=None):
+        return self._read_with_reauth(lambda: self.request(method,path,data),
+                                      restore_context=path.startswith('/Reserves/'))
     def catalog(self): return parse_catalog(self.read('GET','/Reserves').text)
     def restaurants(self,group):
         r=self.read('POST','/Reserves/GetRestaurantByPersonGroup',{'personGroupId':group})
@@ -81,11 +98,14 @@ class Client:
         except (ValueError,TypeError,KeyError,AttributeError): raise PortalError('Unexpected restaurant response.') from None
     def menu(self,group,restaurant,week='current'):
         data={'personGroupId':group,'restId':restaurant,'isKiosk':'false'}
-        # Reset page context; Next is observed to advance one week.
-        self.read('POST','/Reserves/GetReservePage',data)
-        r=self.read('POST','/Reserves/GetCurrentReservePage',data)
-        if week=='next': r=self.read('POST','/Reserves/GetNextReservePage',data)
-        return parse_menu(r.text)
+        # Navigation is session-dependent. Restart the entire read sequence after
+        # reauthentication, never just replay Next on a fresh session.
+        def load():
+            self.request('POST','/Reserves/GetReservePage',data)
+            r=self.request('POST','/Reserves/GetCurrentReservePage',data)
+            if week=='next': r=self.request('POST','/Reserves/GetNextReservePage',data)
+            return parse_menu(r.text)
+        return self._read_with_reauth(load, restore_context=True)
     def locate(self,job):
         # Refresh the outer reservation page exactly like the manual workflow.
         groups,wallets=self.catalog()
