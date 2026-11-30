@@ -1,79 +1,106 @@
-# UT Dining Desktop — v0.2
+# UT Dining Desktop
 
-ابزار دسکتاپ مستقل برای مدیریت رزرو هفتگی ناهار و شام سلف مکمل دانشگاه تهران. این پروژه وابسته به دانشگاه نیست. فقط برای حساب خودتان و مطابق مقررات سامانه استفاده کنید.
+A privacy-first desktop assistant for University of Tehran supplementary dining reservations. Configure your lunch and dinner preferences, choose your days, and let the application wait for reservation availability on your own computer.
 
-## نصب و اجرا
+This is an independent community project, not affiliated with the University of Tehran. Use only your own account and comply with the university's portal rules.
 
-در ویندوز Python 3.11 یا 3.12 را نصب کنید و فایل `run_windows.bat` را اجرا کنید. در اولین اجرا وابستگی‌ها در محیط مجازی محلی نصب می‌شوند.
+## What's new in v0.3.0
 
-### macOS (Intel و Apple Silicon)
+- **Wait for reservations:** checks availability immediately and then every five minutes while waiting; no scheduled start time is required.
+- **Flexible weekly plans:** choose the desired days (Saturday–Friday), the current or next calendar week, and lunch, dinner, or both.
+- **Independent restaurant priorities:** check the restaurants you want for each meal and reorder them by dragging or using the priority buttons.
+- **Local preferences:** your day selections, meal choices, restaurant priorities and retry settings are restored on subsequent launches.
+- **Desktop notifications and system tray:** receive notifications when availability is detected and when processing finishes; closing the window keeps the app running if the system tray is available.
+- **Automatic network recovery:** temporary connection or server failures resume at the next polling cycle, without discarding confirmed results or resetting submission budgets.
+- **Windows and macOS launchers:** automatically create a virtual environment, install dependencies, and start the application.
 
-ابتدا Python 3.11 یا 3.12 را از [python.org](https://www.python.org/downloads/macos/) نصب کنید. فایل `run_macos.command` را در پوشه استخراج‌شده پروژه دوبار کلیک کنید. این فایل محیط مجازی محلی می‌سازد، وابستگی‌های `requirements.txt` را نصب می‌کند و برنامه را اجرا می‌کند. در صورت نیاز به مجوز اجرا، در Terminal و در پوشه پروژه دستور زیر را اجرا کنید:
+## Getting started
+
+Install Python **3.11 or 3.12** from [python.org](https://www.python.org/downloads/), then download and extract the source archive from [Releases](https://github.com/VictimPickle/UT-Dining-Desktop/releases).
+
+### Windows
+
+Double-click `run_windows.bat`. It creates a local `.venv`, installs the requirements and starts the desktop application.
+
+### macOS (Intel and Apple Silicon)
+
+Double-click `run_macos.command`. If necessary, grant execute permission from Terminal in the extracted project directory:
 
 ```bash
 chmod +x run_macos.command
 ./run_macos.command
 ```
 
-در صورت درخواست macOS Keychain، دسترسی لازم را فقط برای برنامه مورد اعتماد خود تأیید کنید. نصب وابستگی‌ها به اینترنت نیاز دارد. اجرای واقعی روی macOS هنوز آزمایش نشده است.
+A native macOS Keychain must be available. The launcher uses the installed Python interpreter; it does not install Python itself. Internet access is needed to install dependencies. Native macOS runtime testing is still pending.
 
-### اجرای دستی در سایر سیستم‌ها:
+### Manual setup
 
 ```bash
-python -m venv .venv
-# Linux/macOS: source .venv/bin/activate
-# Windows: .venv\Scripts\activate
+python3 -m venv .venv
+source .venv/bin/activate  # macOS/Linux
 python -m pip install -r requirements.txt
 python main.py
 ```
 
-یک Keyring بومی سیستم‌عامل لازم است. رمز عبور یا کوکی را در فایل یا خط فرمان قرار ندهید.
+On Windows, use `.venv\Scripts\activate` instead of `source .venv/bin/activate`. A supported native operating-system keyring is required.
 
-## نحوه استفاده
+## How to use
 
-۱. نام کاربری و رمز عبور را در برنامه وارد و با دکمه «ذخیره امن» در Keyring ذخیره کنید. سپس وارد سامانه شوید و حساب تغذیه خود را انتخاب کنید.
+1. Save your university username and password securely in the app, then sign in and choose your dining account if prompted.
+2. Select your wallet, target week, preferred days and desired meal types.
+3. Check and reorder your lunch and dinner restaurants independently. Unchecked restaurants are never booked.
+4. Choose **Preview** (`پیش‌نمایش`) to inspect current availability without submitting any reservation, **Reserve now** (`رزرو اکنون`) for an immediate pass, or **Wait for reservations** (`انتظار برای رزرو`) to monitor availability.
+5. Keep the computer awake, connected to the internet, and the application running. Use the tray icon to reopen the window, stop the operation or quit completely. When there is no system tray, closing the window exits the application.
+6. Review the final report for each selected day and meal, especially any ambiguous outcome. Check existing reservations in the official portal before starting, and do not book manually during an automated run.
 
-۲. ناهار یا شام، کیف پول و هفته جاری یا هفته آینده را انتخاب کنید. نام رستوران‌ها کوتاه نمایش داده می‌شود. یک یا چند رستوران را تیک بزنید و با جابه‌جایی یا دکمه‌های اولویت، ترتیب را مشخص کنید.
+The interface remains in Persian. All calendar and log times use Tehran time.
 
-۳. «پیش‌نمایش» اختیاری است و فقط ظرفیت و قیمت‌های فعلی را می‌خواند؛ رزروی ایجاد نمی‌کند. برای رزرو واقعی، «رزرو هفته» یا «زمان‌بندی» را انتخاب و تأیید کنید. ساعت اجرا به وقت تهران است؛ بازه انتخابی شنبه تا جمعه است و روزهای گذشته کنار گذاشته می‌شوند.
+## How reservation monitoring works
 
-۴. برنامه را باز و کامپیوتر را بیدار نگه دارید. قبل از شروع، رزروهای قبلی خود را بررسی کنید و هنگام اجرا هم‌زمان از سایت دستی رزرو نکنید. گزارش هر روز در پایان نمایش داده می‌شود.
+The application sends sequential read requests to the existing university menu endpoints; there is no webhook or remote worker. It validates the target week using the returned meal dates. It searches selected restaurants in priority order, processing all pending selected days for one restaurant before moving to the next. If no active reservation option is seen, it may read other supplementary restaurants, including the other meal group, for an availability signal; those restaurants are never booked unless explicitly selected.
 
-## رفتار موتور رزرو
+An enabled, unreserved option in the target week signals observed availability. Once this is observed, completed priority passes finish and remaining unavailable days are reported; temporary network failures resume on the next five-minute cycle. If all options are absent or disabled, the portal does not reliably distinguish an unopened window from sold-out capacity, so monitoring continues until availability appears, selected days expire, or the user stops it. The shared opening signal assumes supplementary restaurants open together. A five-minute polling interval does not guarantee immediate detection.
 
-- ابتدا همه روزهای هفته برای رستوران اول بررسی می‌شوند؛ سپس فقط روزهای باقی‌مانده برای رستوران دوم و سایر اولویت‌ها. یک دور کامل اولویت‌ها انجام می‌شود؛ برنامه بی‌نهایت تکرار نمی‌کند.
-- تاریخ واقعی در داخل برنامه نگهداری می‌شود و رابط کاربری فقط روز هفته را نشان می‌دهد.
-- برای هر رستوران یک بار منو بارگذاری می‌شود و بعد از پاسخ موفق از منوی به‌روز همان پاسخ استفاده می‌شود. به‌روزرسانی اضافی پیش از هر ارسال انجام نمی‌شود.
-- موجودی اعلام‌شده توسط سایت برای هر وعده جداگانه بررسی می‌شود. هزینه هفتگی کامل از پیش شرط نیست. اولین گزینه قابل پشتیبانی و دارای اعتبار کافی در ترتیب سایت انتخاب می‌شود. گزینه‌های سفارشی، لغو و افزایش اعتبار پشتیبانی نمی‌شوند.
-- اگر ظرفیت یک رستوران موجود نباشد یا تلاش‌های صریح ناموفق تمام شود، روز به اولویت بعدی منتقل می‌شود؛ شکست یک روز، سایر روزها را متوقف نمی‌کند.
-- اگر پاسخ ارسال رزرو گم شود، دو بار وضعیت بررسی می‌شود. اگر نتیجه واقعاً نامشخص بماند، همان روز «نیازمند بررسی» ثبت می‌شود و سایر روزها ادامه می‌یابند. برای همان روز رزرو دیگری بدون تأیید قطعی ارسال نمی‌شود؛ این یک محدودیت محافظت از پرداخت در برابر رزرو تکراری است.
-- خطاهای صریح غیرمالی با تأخیر افزایشی و تعداد محدود تلاش بازیابی می‌شوند. HTTP 429 باعث توقف می‌شود. برنامه هیچ محدودیت سایت یا چالش احراز هویت را دور نمی‌زند.
-- نشست و کوکی‌ها در حافظه نگهداری می‌شوند. پس از انقضا ورود خودکار در همان حساب انجام می‌شود، اگر حساب به‌صورت یکتا قابل شناسایی باشد. رمز عبور فقط در Keyring است.
-- اجرای هم‌زمان چند نسخه محلی با قفل فایل جلوگیری می‌شود. رزروهای قبلی رستوران‌های خارج از فهرست ممکن است دیده نشوند؛ برنامه استعلام اضافه برای تشخیص رزرو دستی انجام نمی‌دهد.
-- زمان‌بندی در حافظه است؛ بسته شدن برنامه آن را از بین می‌برد. توقف درخواست جاری را از سرور پس نمی‌گیرد.
+Lunch and dinner requests are serialized. Confirmed and ambiguous reservations are not resubmitted within the same operation. The application checks ambiguous writes twice and flags unresolved results for manual review. Explicit non-financial failures use bounded retries, and HTTP 429 stops the operation rather than circumventing the portal's rate limit. Prices and wallet balance are checked per meal. Only ordinary single-quantity meals are supported; cancellation, top-up and customized food options are not supported.
 
-### تنظیمات
+### Retry settings
 
-| تنظیم | گزینه‌ها | پیش‌فرض |
-|---|---|---|
-| انتظار پاسخ سایت | سریع، معمولی، صبور، صبر زیاد | صبور (۸۰ ثانیه در هر عملیات شبکه) |
-| فاصله تلاش مجدد | سریع، متعادل، با فاصله بیشتر | سریع (حداقل ۵ ثانیه) |
-| تعداد تلاش | ۱ تا ۲۰ برای هر روز و رستوران | ۷ |
+| Setting | Default |
+| --- | --- |
+| HTTP timeout per network operation | Patient (80 seconds) |
+| Minimum retry delay | Fast (5 seconds) |
+| Attempts per day and restaurant | 7 (configurable from 1 to 20) |
+| Availability polling | 5 minutes after a completed check |
 
-تأخیر افزایشی حداکثر ۶۰ ثانیه است. مدت انتظار HTTPX مهلت هر عملیات شبکه است، نه مهلت کل چرخه رزرو.
+Explicit-failure retry delays grow up to 60 seconds. Read recovery after a temporary network/server error uses the next five-minute polling cycle in wait mode. A stop request cannot undo an already transmitted reservation.
 
-## توسعه و تست
+## Privacy and security
 
-- `auth.py`: ورود SSO و Keyring
-- `client.py`: کلاینت HTTP و تجزیه HTML سامانه
-- `priority.py`: موتور اولویت هفتگی و پیش‌نمایش بدون رزرو
-- `scheduler.py`: منطق رزرو تک‌وعده‌ای قدیمی و توابع مشترک
-- `preferences.py`: روزهای فارسی، تقویم هفته، ساعت تهران و نام رستوران‌ها
-- `ui.py`: رابط PySide6، کارگر پس‌زمینه و زمان‌بندی
-- `tests/`: تست آفلاین با پاسخ‌های ساختگی
+- No central database, external processing server, telemetry or product account is required.
+- Credentials are stored in the native OS keyring, not in source files or local preferences.
+- Preferences are stored locally through Qt settings; authenticated cookies and active plans remain in memory.
+- Only the user's own device communicates with the university portal. HAR captures, credentials, personal account information and session tokens are not included in the repository.
+- A local instance lock helps avoid running multiple app instances; it does not coordinate manual reservations or other devices. Fully quitting the app stops monitoring; saved preferences do not automatically restart a reservation operation.
+
+## Tests
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-این نسخه روی تست‌های آفلاین بررسی شده است؛ ورود، پرداخت واقعی و اجرای GUI در محیط سازنده تأیید نشده‌اند. در شرایط پرترافیک یا در صورت تغییر سامانه، عملکرد تضمین نمی‌شود. هیچ فایل ضبط شبکه، اطلاعات ورود، حساب شخصی یا نشست ذخیره‌شده در پروژه منتشر نشده است.
+The previous desktop version was successfully used for a real university meal reservation. Version 0.3.0 passes 43 offline tests covering authentication, parsing, priority passes, availability polling, selected days, dual-meal plans, network recovery, retry limits and ambiguous writes. The new GUI and monitoring workflow have not yet been validated during a live high-traffic reservation window.
+
+**Disclaimer:** Successful reservation is not guaranteed under race conditions, high traffic, limited capacity or university portal errors.
+
+## Project structure
+
+| File | Purpose |
+| --- | --- |
+| `auth.py` | SSO authentication and native keyring integration |
+| `client.py` | HTTP client and portal response parsing |
+| `watcher.py` | Local polling and serialized multi-meal reservation workflow |
+| `priority.py`, `scheduler.py` | Existing priority and retry logic; shared helpers |
+| `preferences.py` | Tehran calendar, day names and qualitative settings |
+| `ui.py` | Persian desktop interface, local preferences, notifications and tray |
+| `main.py` | Application entry point and local instance lock |
+| `tests/` | Offline tests using synthetic HTML and mocked requests |

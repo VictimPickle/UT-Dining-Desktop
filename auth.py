@@ -3,7 +3,7 @@ from urllib.parse import urlsplit, urlencode
 import httpx
 from bs4 import BeautifulSoup
 from config import BASE, SSO, TIMEOUT
-from models import PortalError, AccountChoice
+from models import PortalError, AccountChoice, TemporaryError, StopJob
 
 SERVICE = 'UT Dining Desktop'
 
@@ -43,9 +43,11 @@ def guard(request):
 
 def new_http():
     return httpx.Client(timeout=httpx.Timeout(TIMEOUT),follow_redirects=True,max_redirects=15,
-                        event_hooks={'request':[guard]},headers={'User-Agent':'Mozilla/5.0 UT-Dining-Desktop/0.2'},trust_env=True)
+                        event_hooks={'request':[guard]},headers={'User-Agent':'Mozilla/5.0 UT-Dining-Desktop/0.3'},trust_env=True)
 
 def checked(r):
+    if r.status_code == 429: raise StopJob('Server rate limit (429); stopped.')
+    if r.status_code >= 500: raise TemporaryError(f'Authentication server HTTP {r.status_code}.')
     if r.status_code != 200: raise PortalError(f'Authentication returned HTTP {r.status_code}.')
     return soup(r.text)
 

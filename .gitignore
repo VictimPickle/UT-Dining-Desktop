@@ -11,3 +11,5 @@ __pycache__/
 config/browser_profile/
 logs/
 *.zip
+
+/download*
