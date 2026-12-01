@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "رزرو ناهار دانشگاه تهران",
+  "description": "رزرو روزهای انتخابی به‌ترتیب در صفحهٔ باز رستوران",
+  "version": "1.0.0",
+  "permissions": ["scripting"],
+  "host_permissions": ["https://dining2.ut.ac.ir/*", "https://dining.ut.ac.ir/*"],
+  "action": {"default_title": "رزرو ناهار", "default_popup": "popup.html"}
+}
