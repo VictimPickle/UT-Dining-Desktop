@@ -48,6 +48,8 @@ function dayBlock(i, { hasBoxes, reserved, disabled, uuid }) {
 }
 
 function menuHtml(week, reserved) {
+  // Current and next weeks must carry different top dates so the runner can tell them apart.
+  const topDate = week === 'current' ? '1405/09/07' : DAYS[0].date;
   const phone = [];
   const desktop = [];
   for (let i = 0; i < DAYS.length; i++) {
@@ -57,7 +59,7 @@ function menuHtml(week, reserved) {
     phone.push(dayBlock(i, { hasBoxes, reserved: res, disabled: dis, uuid: `p${i}` }));
     desktop.push(dayBlock(i, { hasBoxes, reserved: res, disabled: dis, uuid: `d${i}` }));
   }
-  return `<div id="TopDateDiv">روز هفته ${DAYS[0].name} ${DAYS[0].date} ...</div>
+  return `<div id="TopDateDiv">روز هفته ${DAYS[0].name} ${topDate} ...</div>
 <span id="reserveCredit">1,160,000</span>
 <a id="PreWeek" href="#">هفته قبل</a><a id="CurrentWeek" href="#">این هفته</a><a id="NextWeek" href="#">هفته بعد</a>
 <div class="PhoneView">${phone.join('')}</div>
@@ -197,14 +199,17 @@ export async function startPortal() {
       req.on('data', c => chunks.push(c));
       req.on('end', async () => {
         const body = Buffer.concat(chunks).toString('utf8');
-        state.log.push({ path: url.pathname, body, t: Date.now() });
+        const entry = { path: url.pathname, body, t: Date.now() };
+        state.log.push(entry);
         if (state.delayMs) await new Promise(r => setTimeout(r, state.delayMs));
         const p = url.pathname;
         if (p === '/Reserves/GetReservePage') send(res, 200, menuHtml(state.week, state.reserved));
-        else if (p === '/Reserves/GetCurrentReservePage') { state.week = 'current'; send(res, 200, menuHtml('current', state.reserved)); }
+        // GetCurrentReservePage returns the current week without moving the session pointer.
+        else if (p === '/Reserves/GetCurrentReservePage') send(res, 200, menuHtml('current', state.reserved));
         else if (p === '/Reserves/GetNextReservePage') { state.week = 'next'; send(res, 200, menuHtml('next', state.reserved)); }
         else if (p === '/Reserves/Index') { const r = handleIndex(body); send(res, r.status, r.body, r.headers); }
         else send(res, 404, 'not found');
+        entry.end = Date.now();
       });
     };
     if (req.method === 'GET') {
