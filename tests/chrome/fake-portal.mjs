@@ -55,15 +55,24 @@ function isReserved(raw) {
   return at === undefined || Date.now() - at >= state.hideReservationsForMs;
 }
 
+function isOpen() {
+  return state.open || (state.openAt !== null && Date.now() + state.skewMs >= state.openAt);
+}
+
 function menuHtml(week, reserved) {
   // Current and next weeks must carry different top dates so the runner can tell them apart.
   const topDate = week === 'current' ? '1405/09/07' : DAYS[0].date;
   const phone = [];
   const desktop = [];
+  const open = isOpen();
   for (let i = 0; i < DAYS.length; i++) {
     let hasBoxes = false, res = false, dis = false;
     if (week === 'current') { hasBoxes = true; dis = true; }
-    else if (week === 'next' && state.open) { hasBoxes = true; res = isReserved(rawFor(i)); }
+    else if (week === 'next' && (open || state.preview)) {
+      hasBoxes = true;
+      dis = !open;
+      res = open && isReserved(rawFor(i));
+    }
     phone.push(dayBlock(i, { hasBoxes, reserved: res, disabled: dis, uuid: `p${i}` }));
     desktop.push(dayBlock(i, { hasBoxes, reserved: res, disabled: dis, uuid: `d${i}` }));
   }
@@ -80,6 +89,10 @@ const messageScript = ([text, ok]) =>
 const state = {
   week: 'current',
   open: false,
+  preview: false,
+  openAt: null,
+  skewMs: 0,
+  landOnly: null,
   failIndex: 0,
   failMsg: 'خطای همزمانی',
   indexStatus: null,
@@ -169,14 +182,25 @@ function parseBody(raw) {
 }
 
 function send(res, status, body, headers = {}) {
-  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', ...headers });
+  // The server clock is Date.now() + skewMs; every response carries it in the Date header.
+  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', Date: new Date(Date.now() + state.skewMs).toUTCString(), ...headers });
   res.end(body);
+}
+
+// landOnly, when set, restricts which days a write lands on (array of day indexes).
+function land(raw) {
+  if (state.landOnly !== null && !state.landOnly.includes(ALL_RAW.indexOf(raw))) return;
+  state.reserved.add(raw);
+  state.reservedAt.set(raw, Date.now());
 }
 
 function handleIndex(body) {
   const data = parseBody(body);
   const items = data['DataId'] || [];
   const headers = {};
+  if (state.openAt !== null && Date.now() + state.skewMs < state.openAt) {
+    return { status: 200, body: menuHtml(state.week, state.reserved) + messageScript(['زمان رزرو هنوز شروع نشده', 'false']) };
+  }
   if (state.indexStatus !== null) {
     if (state.retryAfter !== null) headers['Retry-After'] = String(state.retryAfter);
     const s = state.indexStatus;
@@ -187,7 +211,7 @@ function handleIndex(body) {
         const m = /fco/.exec(item);
         if (!m) continue;
         const raw = item.slice(0, m.index - 1);
-        if (item[m.index - 1] === 't') { state.reserved.add(raw); state.reservedAt.set(raw, Date.now()); }
+        if (item[m.index - 1] === 't') land(raw);
       }
     }
     return { status: s, body: '', headers };
@@ -200,14 +224,15 @@ function handleIndex(body) {
     const m = /fco/.exec(item);
     if (!m) continue;
     const raw = item.slice(0, m.index - 1);
-    if (item[m.index - 1] === 't') { state.reserved.add(raw); state.reservedAt.set(raw, Date.now()); }
+    if (item[m.index - 1] === 't') land(raw);
   }
   return { status: 200, body: menuHtml(state.week, state.reserved) + messageScript(['رزرو با موفقیت ثبت شد', 'true']) };
 }
 
 export async function startPortal() {
   Object.assign(state, {
-    week: 'current', open: false, failIndex: 0, failMsg: 'خطای همزمانی',
+    week: 'current', open: false, preview: false, openAt: null, skewMs: 0, landOnly: null,
+    failIndex: 0, failMsg: 'خطای همزمانی',
     indexStatus: null, retryAfter: null, reserveOnError: false, failPolls: 0, hideReservationsForMs: 0, delayMs: 0,
   });
   state.reserved.clear();
@@ -220,7 +245,7 @@ export async function startPortal() {
       req.on('data', c => chunks.push(c));
       req.on('end', async () => {
         const body = Buffer.concat(chunks).toString('utf8');
-        const entry = { path: url.pathname, body, t: Date.now() };
+        const entry = { path: url.pathname, body, t: Date.now(), serverT: Date.now() + state.skewMs };
         state.log.push(entry);
         if (state.delayMs) await new Promise(r => setTimeout(r, state.delayMs));
         const p = url.pathname;
@@ -240,6 +265,10 @@ export async function startPortal() {
         entry.end = Date.now();
       });
     };
+    if (req.method === 'HEAD') {
+      if (url.pathname === '/Reserves') return send(res, 200, '');
+      return send(res, 404, '');
+    }
     if (req.method === 'GET') {
       if (url.pathname === '/Reserves') return send(res, 200, PAGE);
       if (url.pathname === '/jquery.js') {

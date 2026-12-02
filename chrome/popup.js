@@ -101,7 +101,7 @@ el('stop').onclick = async () => {try {await call('stop'); await sync();} catch 
   }
   tabId = tab.id;
   el('opensAt').value = localStorage.getItem('utLunchOpensAt') || '';
-  await execute({files:['runner.js']});
+  await execute({files:['timing.js','runner.js']});
   await sync();
   timer = setInterval(() => {
     if (lastRunning) sync().catch(error => {clearInterval(timer); problem(error);});

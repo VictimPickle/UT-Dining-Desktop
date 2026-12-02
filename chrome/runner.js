@@ -135,19 +135,117 @@
     while ((m = re.exec(html || ''))) out.push(m[2]);
     return out;
   }
+  // One Index POST for every pending target, sent directly instead of through the page.
+  async function directSubmit(j) {
+    const body = new URLSearchParams();
+    for (const t of j.targets) if (!status.done.includes(days[t.day])) body.append('DataId[]', j.dataIds[t.day]);
+    body.append('type', 'Index');
+    body.append('personGroupId', byId('PersonGroup').value);
+    body.append('restId', byId('Restaurant').value);
+    body.append('firstEWalletId', byId('EWalletId').value);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 60000);
+    let code = 0, retry = 0, html = '';
+    try {
+      const r = await fetch('/Reserves/Index', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest'},
+        body,
+        signal: controller.signal,
+      });
+      code = r.status;
+      const header = r.headers.get('Retry-After');
+      retry = header && (/^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now());
+      if (!Number.isFinite(retry)) retry = 0;
+      html = await r.text();
+    } catch { /* timeout/abort: treat as an uncertain reply */ }
+    finally { clearTimeout(timer); }
+    return {code, retry: Math.max(0, retry), html, login: /name=["']Password["']/i.test(html)};
+  }
   async function run(j) {
     const {path, html: firstHtml} = await weekPath(j.minRateWait);
     const fastSince = {t: null};
     let lastKeepAlive = Date.now();
-    // Wait for the week to open; only a keep-alive poll keeps the session warm.
+    let reply = {code: 200, html: firstHtml, retry: 0, login: false};
+    // The opening moment is judged on the server clock, not the local one.
     if (j.opensAt) {
-      while (!j.stop && Date.now() < j.opensAt - 60000) {
+      try { j.offset = (await window.utLunchTiming.measureOffset('/Reserves')).offset; }
+      catch { j.offset = 0; status.note = 'زمان سرور قابل اندازه‌گیری نبود؛ از ساعت محلی استفاده می‌شود'; }
+      const serverNow = () => Date.now() + j.offset;
+      while (!j.stop && serverNow() < j.opensAt - 60000) {
         status.note = 'منتظر زمان باز شدن · ' + hhmm(j.opensAt);
         if (Date.now() - lastKeepAlive >= 240000) { await poll(path); lastKeepAlive = Date.now(); }
         await pause(1000);
       }
+      // The menu may already be visible (disabled); if so, submit at the opening moment.
+      let armed = null;
+      let remeasured = false;
+      while (!j.stop && serverNow() < j.opensAt) {
+        if (!remeasured) {
+          remeasured = true;
+          try { j.offset = (await window.utLunchTiming.measureOffset('/Reserves')).offset; } catch { /* keep the old offset */ }
+        }
+        status.note = 'منتظر زمان باز شدن · ' + hhmm(j.opensAt);
+        const pending = j.targets.filter(t => !status.done.includes(days[t.day]));
+        if (pending.length) {
+          const doc = new DOMParser().parseFromString((await poll(path)).html, 'text/html');
+          const menu = options(doc.getElementById('mainTable') || doc.body);
+          const visible = pending.every(t => menu[t.day].some(x => (x.key === t.key || !t.key) && !x.reserved));
+          if (visible) {
+            armed = {};
+            for (const t of pending) {
+              const meal = (t.key && menu[t.day].find(x => x.key === t.key)) || menu[t.day][0];
+              if (!meal) continue;
+              status.chosen[t.day] = meal.label;
+              armed[t.day] = window.utLunchTiming.buildDataId(meal.box.id.split('---')[0]);
+            }
+            break;
+          }
+        }
+        await pause(5000);
+      }
+      if (armed && !j.stop) {
+        j.dataIds = armed;
+        status.note = 'در انتظار زمان دقیق باز شدن رزرو';
+        // Small steps near the end so the submit lands within a few ms of the opening.
+        while (!j.stop && serverNow() < j.opensAt + 150) {
+          const left = j.opensAt + 150 - serverNow();
+          await pause(left > 1000 ? 250 : Math.min(20, left));
+        }
+        if (!j.stop) {
+          status.attempts++;
+          if (status.attempts > j.maxSubmits) throw Error('تعداد تلاش‌های ثبت به سقف رسید؛ متوقف شد.');
+          status.note = 'در انتظار پاسخ ثبت';
+          const submit = await directSubmit(j);
+          const texts = readMessages(submit.html);
+          status.lastMessage = texts[0] || '';
+          if (moneyWords.test(status.lastMessage) && texts[1] === 'false') throw Error(status.lastMessage);
+          if (submit.code === 200 && !submit.login) {
+            window.showReservePage(submit.html);
+            const fresh = options();
+            for (const t of j.targets) {
+              if (!status.done.includes(days[t.day]) && fresh[t.day].some(x => (x.key === t.key || !t.key) && x.reserved)) status.done.push(days[t.day]);
+            }
+            // Days may remain; the main loop continues with this reply as the current one.
+            reply = {code: 200, html: submit.html, retry: 0, login: false};
+          } else if (submit.login || [401, 403].includes(submit.code)) {
+            throw Error('دسترسی به صفحهٔ رزرو قطع شده. وارد سامانه شو و دوباره شروع کن.');
+          } else if (submit.code === 429) {
+            const delay = Math.max(submit.retry, j.minRateWait);
+            status.note = 'سرعت درخواست‌ها زیاد است؛ تا ' + Math.ceil(delay / 1000).toLocaleString('fa') + ' ثانیهٔ دیگر';
+            const until = Date.now() + delay;
+            while (!j.stop && Date.now() < until) await pause(Math.min(1000, until - Date.now()));
+            reply = await poll(path);
+          } else {
+            // Any other reply (timeout/5xx): the write may still land, so verify before resubmitting.
+            j.uncertain = {checks: 0, until: Date.now() + 3000};
+            status.note = 'پاسخ ثبت نامشخص است؛ وضعیت را دوباره بررسی می‌کنم';
+            await pause(1200 + Math.random() * 600);
+            reply = await poll(path);
+          }
+        }
+      }
     }
-    let reply = {code: 200, html: firstHtml, retry: 0, login: false};
     for (;;) {
       if (j.stop) return;
       if (reply.code === 200) {
@@ -172,9 +270,15 @@
         // After an uncertain submit, verify twice (>=3000 ms apart, first >=3000 ms after the
         // submit ended) that the target is still unreserved before allowing a new submit.
         if (j.uncertain && j.uncertain.checks < 2) {
+          // Days the write already landed on are done; only the rest need the checks.
+          for (const t of pending) {
+            if (menu[t.day].some(x => (x.key === t.key || !t.key) && x.reserved)) status.done.push(days[t.day]);
+          }
+          const rest = j.targets.filter(t => !status.done.includes(days[t.day]));
+          if (!rest.length) break;
           status.note = 'پاسخ ثبت نامشخص است؛ وضعیت را دوباره بررسی می‌کنم';
           if (Date.now() >= j.uncertain.until &&
-              pending.every(t => !menu[t.day].some(x => (x.key === t.key || !t.key) && x.reserved))) {
+              rest.every(t => !menu[t.day].some(x => (x.key === t.key || !t.key) && x.reserved))) {
             j.uncertain.checks++;
             j.uncertain.until = Date.now() + 3000;
           }

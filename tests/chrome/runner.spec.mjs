@@ -4,13 +4,14 @@ import path from 'node:path';
 import { startPortal, rawFor } from './fake-portal.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const runnerPath = path.join(__dirname, '..', '..', 'chrome', 'runner.js');
+const chromeDir = path.join(__dirname, '..', '..', 'chrome');
 
 async function openNextWeek(page, portal) {
   await page.goto(portal.url + '/Reserves');
   await page.evaluate(() => window.getNextWeek());
   await page.waitForSelector('#mainTable .PhoneView');
-  await page.addScriptTag({ path: runnerPath });
+  await page.addScriptTag({ path: path.join(chromeDir, 'timing.js') });
+  await page.addScriptTag({ path: path.join(chromeDir, 'runner.js') });
 }
 
 async function waitIdle(page) {
@@ -291,6 +292,99 @@ test('marks every day done when the menu already shows them reserved', async ({ 
     expect(st.done).toHaveLength(5);
     // No submit was needed.
     expect(portal.log().filter(e => e.path === '/Reserves/Index').length).toBe(1);
+  } finally {
+    await portal.close();
+  }
+});
+
+test('a partially landed uncertain write finishes the landed days', async ({ page }) => {
+  const portal = await startPortal();
+  // The 500 reply lands only day 0 (landOnly); day 1 lands later, when it becomes visible.
+  portal.control({ open: true, indexStatus: 500, reserveOnError: true, landOnly: [0] });
+  try {
+    await openNextWeek(page, portal);
+    const cat = await page.evaluate(() => window.utLunchQueueV1.catalog());
+    const targets = [0, 1].map(d => ({ day: d, key: cat.menu[d][0].key }));
+    await page.evaluate(t => window.utLunchQueueV1.start({ signature: window.utLunchQueueV1.catalog().signature, targets: t }), targets);
+    // Let the first submit fail and the landed day become visible to the menu.
+    await page.waitForTimeout(6000);
+    portal.control({ landOnly: null });
+    await waitIdle(page);
+    const reserved = await portal.reserved();
+    expect(reserved.has(rawFor(0))).toBe(true);
+    expect(reserved.has(rawFor(1))).toBe(true);
+    const done = await page.evaluate(() => window.utLunchQueueV1.state().done);
+    expect(done).toContain('شنبه');
+    expect(done).toContain('یکشنبه');
+    const indexPosts = portal.log().filter(e => e.path === '/Reserves/Index');
+    expect(indexPosts.length).toBeLessThanOrEqual(2);
+  } finally {
+    await portal.close();
+  }
+});
+
+test('armed submit fires at the server opening time', async ({ page }, testInfo) => {
+  testInfo.setTimeout(30000);
+  const portal = await startPortal();
+  // Server clock is 2 s ahead of local; the week opens (server time) 8 s from now.
+  const openAt = Date.now() + 2000 + 8000;
+  portal.control({ preview: true, skewMs: 2000, openAt });
+  try {
+    await openNextWeek(page, portal);
+    const targets = [0, 1, 2, 3, 4].map(d => ({ day: d }));
+    await page.evaluate(({ t, o }) => window.utLunchQueueV1.start({ signature: window.utLunchQueueV1.catalog().signature, targets: t, opensAt: o }), { t: targets, o: openAt });
+    await waitIdle(page);
+    const reserved = await portal.reserved();
+    for (const d of [0, 1, 2, 3, 4]) expect(reserved.has(rawFor(d))).toBe(true);
+    const indexPosts = portal.log().filter(e => e.path === '/Reserves/Index');
+    expect(indexPosts.length).toBe(1);
+    expect(dataIds(indexPosts[0]).length).toBe(5);
+    expect(indexPosts[0].serverT).toBeGreaterThanOrEqual(openAt);
+    expect(indexPosts[0].serverT).toBeLessThanOrEqual(openAt + 700);
+  } finally {
+    await portal.close();
+  }
+});
+
+test('armed submit with the server clock behind', async ({ page }, testInfo) => {
+  testInfo.setTimeout(30000);
+  const portal = await startPortal();
+  // Server clock is 3 s behind local; the week opens (server time) 5 s from now.
+  const openAt = Date.now() - 3000 + 8000;
+  portal.control({ preview: true, skewMs: -3000, openAt });
+  try {
+    await openNextWeek(page, portal);
+    const targets = [0, 1, 2, 3, 4].map(d => ({ day: d }));
+    await page.evaluate(({ t, o }) => window.utLunchQueueV1.start({ signature: window.utLunchQueueV1.catalog().signature, targets: t, opensAt: o }), { t: targets, o: openAt });
+    await waitIdle(page);
+    const reserved = await portal.reserved();
+    for (const d of [0, 1, 2, 3, 4]) expect(reserved.has(rawFor(d))).toBe(true);
+    const indexPosts = portal.log().filter(e => e.path === '/Reserves/Index');
+    expect(indexPosts.length).toBe(1);
+    expect(indexPosts[0].serverT).toBeGreaterThanOrEqual(openAt);
+    expect(indexPosts[0].serverT).toBeLessThanOrEqual(openAt + 700);
+  } finally {
+    await portal.close();
+  }
+});
+
+test('not visible early falls back to polling', async ({ page }) => {
+  const portal = await startPortal();
+  // No preview: boxes appear only when the week opens, so the armed path cannot fire.
+  const openAt = Date.now() + 2000 + 6000;
+  portal.control({ preview: false, skewMs: 2000, openAt });
+  try {
+    await openNextWeek(page, portal);
+    const targets = [0, 1, 2, 3, 4].map(d => ({ day: d }));
+    await page.evaluate(({ t, o }) => window.utLunchQueueV1.start({ signature: window.utLunchQueueV1.catalog().signature, targets: t, opensAt: o }), { t: targets, o: openAt });
+    await waitIdle(page);
+    const reserved = await portal.reserved();
+    for (const d of [0, 1, 2, 3, 4]) expect(reserved.has(rawFor(d))).toBe(true);
+    const indexPosts = portal.log().filter(e => e.path === '/Reserves/Index');
+    expect(indexPosts.length).toBe(1);
+    expect(indexPosts[0].serverT).toBeGreaterThanOrEqual(openAt);
+    const polls = portal.log().filter(e => e.path === '/Reserves/GetNextReservePage');
+    expect(polls.length).toBeGreaterThan(0);
   } finally {
     await portal.close();
   }
