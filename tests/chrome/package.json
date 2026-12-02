@@ -1,0 +1,12 @@
+{
+  "name": "chrome-runner-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.0",
+    "jquery": "^3.7.1"
+  }
+}
