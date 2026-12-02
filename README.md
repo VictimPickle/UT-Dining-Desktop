@@ -6,7 +6,7 @@ An independent, local-first meal reservation assistant for the University of Teh
 
 | Implementation | Status | Platform |
 | --- | --- | --- |
-| [Chrome Extension v1.0.0](chrome/) | Successfully tested by the maintainer; recommended | Google Chrome |
+| [Chrome Extension v1.1.0](chrome/) | v1.0.0 tested by the maintainer; v1.1.0 tested offline only; recommended | Google Chrome |
 | [Desktop Application v0.3.0](desktop/) | Work in progress; reliability improvements needed | Windows / macOS |
 
 The Chrome extension uses the already-open reservation page and the university portal's native controls. The desktop application remains available for development, but its high-traffic reservation workflow is not yet reliable.

@@ -17,7 +17,7 @@ This Persian-language Manifest V3 extension runs in the current University of Te
 1. Sign in to the university dining portal.
 2. Manually open the intended restaurant, wallet, meal group and week on the reservation page.
 3. Open the extension and select the desired lunch days and main dishes.
-4. Optionally set the opening time (e.g. `12:00`). If set, the extension waits and starts fast polling at the next occurrence of that local time; if left empty it starts immediately.
+4. Optionally set the opening time (e.g. `12:00`). If set, the extension measures the portal's clock from its `Date` header and judges the opening on server time. If the week's meals are already visible (disabled) in the last minute, it prepares the request and sends it at the opening moment; otherwise it polls about every 1.5 s from the opening time. A time up to 30 minutes in the past counts as a late start; an empty field starts polling immediately.
 5. Start the queue and keep the tab open. The extension sends one reservation request at a time for the selected days.
 6. The status line shows the number of submitted attempts, the number of status checks, the confirmed days, the last portal message, and the food the extension picked for days you did not choose.
 7. Use **Stop** to end further attempts. A request already transmitted may still complete.
