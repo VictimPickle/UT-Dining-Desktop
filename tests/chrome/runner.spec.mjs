@@ -184,7 +184,7 @@ test('honours Retry-After on 429', async ({ page }) => {
     await openNextWeek(page, portal);
     const cat = await page.evaluate(() => window.utLunchQueueV1.catalog());
     const targets = [0, 1, 2, 3, 4].map(d => ({ day: d, key: cat.menu[d][0].key }));
-    await page.evaluate(t => window.utLunchQueueV1.start({ signature: window.utLunchQueueV1.catalog().signature, targets: t, retryCap: 2000 }), targets);
+    await page.evaluate(t => window.utLunchQueueV1.start({ signature: window.utLunchQueueV1.catalog().signature, targets: t, minRateWait: 2000 }), targets);
     await waitIdle(page);
     const indexPosts = portal.log().filter(e => e.path === '/Reserves/Index');
     expect(indexPosts.length).toBeGreaterThanOrEqual(2);
@@ -209,6 +209,88 @@ test('stops on a balance error', async ({ page }) => {
     expect(indexPosts.length).toBe(1);
     expect((await portal.reserved()).size).toBe(0);
     expect(st.note).toContain('اعتبار کافی نیست');
+  } finally {
+    await portal.close();
+  }
+});
+
+test('an uncertain submit is verified twice before resubmitting', async ({ page }) => {
+  const portal = await startPortal();
+  // The 500 reply still lands the write on the server, but the menu hides it for 5 s,
+  // so a runner that resubmits right away would produce a second POST before it is visible.
+  portal.control({ open: true, indexStatus: 500, reserveOnError: true, hideReservationsForMs: 5000 });
+  try {
+    await openNextWeek(page, portal);
+    const cat = await page.evaluate(() => window.utLunchQueueV1.catalog());
+    await page.evaluate(t => window.utLunchQueueV1.start({ signature: window.utLunchQueueV1.catalog().signature, targets: t }), [{ day: 0, key: cat.menu[0][0].key }]);
+    await waitIdle(page);
+    const indexPosts = portal.log().filter(e => e.path === '/Reserves/Index');
+    expect(indexPosts.length).toBe(1);
+    expect((await portal.reserved()).has(rawFor(0))).toBe(true);
+    const done = await page.evaluate(() => window.utLunchQueueV1.state().done);
+    expect(done).toContain('شنبه');
+  } finally {
+    await portal.close();
+  }
+});
+
+test('an uncertain submit without a landed write is retried only after two checks', async ({ page }) => {
+  const portal = await startPortal();
+  portal.control({ open: true, indexStatus: 500, reserveOnError: false });
+  try {
+    await openNextWeek(page, portal);
+    const cat = await page.evaluate(() => window.utLunchQueueV1.catalog());
+    await page.evaluate(t => window.utLunchQueueV1.start({ signature: window.utLunchQueueV1.catalog().signature, targets: t }), [{ day: 0, key: cat.menu[0][0].key }]);
+    await waitIdle(page);
+    const indexPosts = portal.log().filter(e => e.path === '/Reserves/Index');
+    expect(indexPosts.length).toBe(2);
+    expect(indexPosts[1].t - indexPosts[0].end).toBeGreaterThanOrEqual(6000);
+    expect((await portal.reserved()).has(rawFor(0))).toBe(true);
+  } finally {
+    await portal.close();
+  }
+});
+
+test('recovers from early server errors while detecting the week', async ({ page }) => {
+  const portal = await startPortal();
+  portal.control({ open: true });
+  try {
+    await openNextWeek(page, portal);
+    // Fail the runner's first two week-detection polls (setup's getNextWeek already happened).
+    portal.control({ failPolls: 2 });
+    const cat = await page.evaluate(() => window.utLunchQueueV1.catalog());
+    await page.evaluate(t => window.utLunchQueueV1.start({ signature: window.utLunchQueueV1.catalog().signature, targets: t }), [{ day: 0, key: cat.menu[0][0].key }]);
+    await waitIdle(page);
+    expect((await portal.reserved()).has(rawFor(0))).toBe(true);
+    const st = await page.evaluate(() => window.utLunchQueueV1.state());
+    expect(st.note).toBe('تمام ناهارهای انتخاب‌شده تأیید شدند.');
+  } finally {
+    await portal.close();
+  }
+});
+
+test('marks every day done when the menu already shows them reserved', async ({ page }) => {
+  const portal = await startPortal();
+  portal.control({ open: true });
+  try {
+    // Pre-reserve all five days through the fake's own Index endpoint, before the job starts.
+    const body = new URLSearchParams();
+    for (let d = 0; d < 5; d++) body.append('DataId[]', rawFor(d) + 'tfco1pco0options||diet:0');
+    body.append('type', 'Index');
+    body.append('personGroupId', '283');
+    body.append('restId', '203');
+    body.append('firstEWalletId', '1');
+    const r = await fetch(portal.url + '/Reserves/Index', { method: 'POST', body });
+    expect(r.status).toBe(200);
+    expect((await portal.reserved()).size).toBe(5);
+    await openNextWeek(page, portal);
+    const targets = [0, 1, 2, 3, 4].map(d => ({ day: d }));
+    await page.evaluate(t => window.utLunchQueueV1.start({ signature: window.utLunchQueueV1.catalog().signature, targets: t }), targets);
+    await waitIdle(page);
+    const st = await page.evaluate(() => window.utLunchQueueV1.state());
+    expect(st.done).toHaveLength(5);
+    // No submit was needed.
+    expect(portal.log().filter(e => e.path === '/Reserves/Index').length).toBe(1);
   } finally {
     await portal.close();
   }

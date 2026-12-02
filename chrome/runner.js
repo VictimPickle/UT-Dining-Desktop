@@ -104,13 +104,21 @@
       .finally(() => clearTimeout(timer));
   }
   // Decide which endpoint returns the week currently shown, and leave the session on it.
-  async function weekPath() {
+  async function weekPath(minRateWait) {
     const shown = byId('TopDateDiv').textContent.match(/\d{4}\/\d{1,2}\/\d{1,2}/)?.[0];
     const firstDate = html => html.match(/\d{4}\/\d{1,2}\/\d{1,2}/)?.[0];
-    const cur = await poll('/Reserves/GetCurrentReservePage');
-    if (cur.code === 200 && firstDate(cur.html) === shown) return {path: '/Reserves/GetCurrentReservePage', html: cur.html};
-    const next = await poll('/Reserves/GetNextReservePage');
-    if (next.code === 200 && firstDate(next.html) === shown) return {path: '/Reserves/GetNextReservePage', html: next.html};
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const cur = await poll('/Reserves/GetCurrentReservePage');
+      if (cur.login || [401, 403].includes(cur.code)) throw Error('دسترسی به صفحهٔ رزرو قطع شده. وارد سامانه شو و دوباره شروع کن.');
+      if (cur.code === 200 && firstDate(cur.html) === shown) return {path: '/Reserves/GetCurrentReservePage', html: cur.html};
+      const next = await poll('/Reserves/GetNextReservePage');
+      if (next.login || [401, 403].includes(next.code)) throw Error('دسترسی به صفحهٔ رزرو قطع شده. وارد سامانه شو و دوباره شروع کن.');
+      if (next.code === 200 && firstDate(next.html) === shown) return {path: '/Reserves/GetNextReservePage', html: next.html};
+      if (cur.code === 200 && next.code === 200) throw Error('هفتهٔ صفحه را نمی‌توانم تشخیص بدهم. صفحهٔ رزرو را دوباره باز کن.');
+      const r429 = cur.code === 429 ? cur : next.code === 429 ? next : null;
+      if (r429) await pause(Math.max(r429.retry, minRateWait));
+      else await pause(1000 + Math.random() * 1000);
+    }
     throw Error('هفتهٔ صفحه را نمی‌توانم تشخیص بدهم. صفحهٔ رزرو را دوباره باز کن.');
   }
   function checkScope(j) {
@@ -128,7 +136,7 @@
     return out;
   }
   async function run(j) {
-    const {path, html: firstHtml} = await weekPath();
+    const {path, html: firstHtml} = await weekPath(j.minRateWait);
     const fastSince = {t: null};
     let lastKeepAlive = Date.now();
     // Wait for the week to open; only a keep-alive poll keeps the session warm.
@@ -147,7 +155,10 @@
         const menu = options(doc.getElementById('mainTable') || doc.body);
         const pending = j.targets.filter(t => !status.done.includes(days[t.day]));
         if (!pending.length) break;
-        if (pending.every(t => menu[t.day].some(x => (x.key === t.key || !t.key) && x.reserved))) break;
+        if (pending.every(t => menu[t.day].some(x => (x.key === t.key || !t.key) && x.reserved))) {
+          for (const t of pending) status.done.push(days[t.day]);
+          break;
+        }
         const ready = pending.filter(t => menu[t.day].some(x => (x.key === t.key || !t.key) && !x.reserved && !x.box.disabled));
         if (!ready.length) {
           status.polls++;
@@ -158,6 +169,20 @@
           reply = await poll(path);
           continue;
         }
+        // After an uncertain submit, verify twice (>=3000 ms apart, first >=3000 ms after the
+        // submit ended) that the target is still unreserved before allowing a new submit.
+        if (j.uncertain && j.uncertain.checks < 2) {
+          status.note = 'پاسخ ثبت نامشخص است؛ وضعیت را دوباره بررسی می‌کنم';
+          if (Date.now() >= j.uncertain.until &&
+              pending.every(t => !menu[t.day].some(x => (x.key === t.key || !t.key) && x.reserved))) {
+            j.uncertain.checks++;
+            j.uncertain.until = Date.now() + 3000;
+          }
+          await pause(1200 + Math.random() * 600);
+          reply = await poll(path);
+          continue;
+        }
+        j.uncertain = null;
         fastSince.t = null;
         // Render the polled menu natively so the page's own controls and submit work unchanged.
         window.showReservePage(reply.html);
@@ -217,15 +242,16 @@
         }
         if (submit.login || [401, 403].includes(submit.code)) throw Error('دسترسی به صفحهٔ رزرو قطع شده. وارد سامانه شو و دوباره شروع کن.');
         if (submit.code === 429) {
-          const delay = Math.max(submit.retry, j.retryCap);
+          const delay = Math.max(submit.retry, j.minRateWait);
           status.note = 'سرعت درخواست‌ها زیاد است؛ تا ' + Math.ceil(delay / 1000).toLocaleString('fa') + ' ثانیهٔ دیگر';
           const until = Date.now() + delay;
           while (!j.stop && Date.now() < until) await pause(Math.min(1000, until - Date.now()));
           reply = await poll(path);
           continue;
         }
-        // Any other reply: go back to polling to learn whether the write landed.
-        status.note = 'در انتظار پاسخ ثبت';
+        // Any other reply (timeout/5xx): the write may still land, so verify before resubmitting.
+        j.uncertain = {checks: 0, until: Date.now() + 3000};
+        status.note = 'پاسخ ثبت نامشخص است؛ وضعیت را دوباره بررسی می‌کنم';
         await pause(1200 + Math.random() * 600);
         reply = await poll(path);
         continue;
@@ -233,7 +259,7 @@
       // Non-200 poll reply.
       if (reply.login || [401, 403].includes(reply.code)) throw Error('دسترسی به صفحهٔ رزرو قطع شده. وارد سامانه شو و دوباره شروع کن.');
       if (reply.code === 429) {
-        const delay = Math.max(reply.retry, j.retryCap);
+        const delay = Math.max(reply.retry, j.minRateWait);
         status.note = 'سرعت درخواست‌ها زیاد است؛ تا ' + Math.ceil(delay / 1000).toLocaleString('fa') + ' ثانیهٔ دیگر';
         const until = Date.now() + delay;
         while (!j.stop && Date.now() < until) await pause(Math.min(1000, until - Date.now()));
@@ -250,12 +276,12 @@
     }
     if (!j.stop) status.note = 'تمام ناهارهای انتخاب‌شده تأیید شدند.';
   }
-  function start({signature, targets, opensAt = null, maxSubmits = 15, retryCap = 60000}) {
+  function start({signature, targets, opensAt = null, maxSubmits = 15, minRateWait = 60000}) {
     if (job) throw Error('صف در حال اجراست.');
     if (signature !== context()) throw Error('صفحه تغییر کرده. افزونه را ببند و دوباره باز کن.');
     const ordered = targets.slice().sort((a,b) => a.day - b.day);
     if (!ordered.length || ordered.some(t => !Number.isInteger(t.day) || !days[t.day])) throw Error('حداقل یک روز را انتخاب کن.');
-    const j = {signature, targets: ordered, own: new Set(), stop: false, opensAt, maxSubmits, retryCap};
+    const j = {signature, targets: ordered, own: new Set(), stop: false, opensAt, maxSubmits, minRateWait};
     checkScope(j);
     job = j;
     status = {running: true, note: 'در حال شروع', done: [], attempts: 0, polls: 0, lastMessage: '', chosen: {}};

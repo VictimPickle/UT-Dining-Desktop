@@ -47,6 +47,14 @@ function dayBlock(i, { hasBoxes, reserved, disabled, uuid }) {
   return head + meal;
 }
 
+// A reservation made within the last hideReservationsForMs is invisible to the menu,
+// simulating a slow write that has not yet become visible to other requests.
+function isReserved(raw) {
+  if (!state.reserved.has(raw)) return false;
+  const at = state.reservedAt.get(raw);
+  return at === undefined || Date.now() - at >= state.hideReservationsForMs;
+}
+
 function menuHtml(week, reserved) {
   // Current and next weeks must carry different top dates so the runner can tell them apart.
   const topDate = week === 'current' ? '1405/09/07' : DAYS[0].date;
@@ -55,7 +63,7 @@ function menuHtml(week, reserved) {
   for (let i = 0; i < DAYS.length; i++) {
     let hasBoxes = false, res = false, dis = false;
     if (week === 'current') { hasBoxes = true; dis = true; }
-    else if (week === 'next' && state.open) { hasBoxes = true; res = reserved.has(rawFor(i)); }
+    else if (week === 'next' && state.open) { hasBoxes = true; res = isReserved(rawFor(i)); }
     phone.push(dayBlock(i, { hasBoxes, reserved: res, disabled: dis, uuid: `p${i}` }));
     desktop.push(dayBlock(i, { hasBoxes, reserved: res, disabled: dis, uuid: `d${i}` }));
   }
@@ -76,8 +84,12 @@ const state = {
   failMsg: 'خطای همزمانی',
   indexStatus: null,
   retryAfter: null,
+  reserveOnError: false,
+  failPolls: 0,
+  hideReservationsForMs: 0,
   delayMs: 0,
   reserved: new Set(),
+  reservedAt: new Map(),
   log: [],
 };
 
@@ -170,6 +182,14 @@ function handleIndex(body) {
     const s = state.indexStatus;
     state.indexStatus = null;
     state.retryAfter = null;
+    if (state.reserveOnError) {
+      for (const item of items) {
+        const m = /fco/.exec(item);
+        if (!m) continue;
+        const raw = item.slice(0, m.index - 1);
+        if (item[m.index - 1] === 't') { state.reserved.add(raw); state.reservedAt.set(raw, Date.now()); }
+      }
+    }
     return { status: s, body: '', headers };
   }
   if (state.failIndex > 0) {
@@ -180,7 +200,7 @@ function handleIndex(body) {
     const m = /fco/.exec(item);
     if (!m) continue;
     const raw = item.slice(0, m.index - 1);
-    if (item[m.index - 1] === 't') state.reserved.add(raw);
+    if (item[m.index - 1] === 't') { state.reserved.add(raw); state.reservedAt.set(raw, Date.now()); }
   }
   return { status: 200, body: menuHtml(state.week, state.reserved) + messageScript(['رزرو با موفقیت ثبت شد', 'true']) };
 }
@@ -188,9 +208,10 @@ function handleIndex(body) {
 export async function startPortal() {
   Object.assign(state, {
     week: 'current', open: false, failIndex: 0, failMsg: 'خطای همزمانی',
-    indexStatus: null, retryAfter: null, delayMs: 0,
+    indexStatus: null, retryAfter: null, reserveOnError: false, failPolls: 0, hideReservationsForMs: 0, delayMs: 0,
   });
   state.reserved.clear();
+  state.reservedAt.clear();
   state.log.length = 0;
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -204,9 +225,16 @@ export async function startPortal() {
         if (state.delayMs) await new Promise(r => setTimeout(r, state.delayMs));
         const p = url.pathname;
         if (p === '/Reserves/GetReservePage') send(res, 200, menuHtml(state.week, state.reserved));
-        // GetCurrentReservePage returns the current week without moving the session pointer.
-        else if (p === '/Reserves/GetCurrentReservePage') send(res, 200, menuHtml('current', state.reserved));
-        else if (p === '/Reserves/GetNextReservePage') { state.week = 'next'; send(res, 200, menuHtml('next', state.reserved)); }
+        else if (p === '/Reserves/GetCurrentReservePage') {
+          if (state.failPolls > 0) { state.failPolls--; return send(res, 503, 'service unavailable'); }
+          state.week = 'current';
+          send(res, 200, menuHtml('current', state.reserved));
+        }
+        else if (p === '/Reserves/GetNextReservePage') {
+          if (state.failPolls > 0) { state.failPolls--; return send(res, 503, 'service unavailable'); }
+          state.week = 'next';
+          send(res, 200, menuHtml('next', state.reserved));
+        }
         else if (p === '/Reserves/Index') { const r = handleIndex(body); send(res, r.status, r.body, r.headers); }
         else send(res, 404, 'not found');
         entry.end = Date.now();
