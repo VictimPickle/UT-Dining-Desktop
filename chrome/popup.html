@@ -4,7 +4,9 @@
 <main>
 <header><span>تغذیه دانشگاه تهران</span><h1>رزرو ناهار</h1></header>
 <p id="location"></p>
-<form id="choices" hidden><div id="days"></div><button id="start" type="submit">رزرو روزهای انتخابی</button></form>
+<form id="choices" hidden><div id="days"></div>
+<div class="row"><label for="opensAt">زمان باز شدن رزرو (اختیاری)</label><input type="time" id="opensAt"></div>
+<button id="start" type="submit">رزرو روزهای انتخابی</button></form>
 <section aria-live="polite"><strong id="note">در حال خواندن صفحه…</strong><small id="progress"></small></section>
 <button id="stop" hidden>توقف تلاش‌ها</button>
 <script src="popup.js"></script>

@@ -1,6 +1,16 @@
 const el = id => document.getElementById(id);
 const days = ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه'];
 let tabId, menu, timer, lastRunning;
+// Next local occurrence of hhmm: today if still ahead, otherwise tomorrow.
+function nextOccurrence(hhmm, now = new Date()) {
+  if (!hhmm) return null;
+  const [h, m] = hhmm.split(':').map(Number);
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m, 0, 0);
+  // A time up to 30 min ago is a late start, not tomorrow's opening.
+  if (target < now - 30 * 60 * 1000) target.setDate(target.getDate() + 1);
+  return target.getTime();
+}
+window.nextOccurrence = nextOccurrence;
 async function execute(spec) {
   const [frame] = await chrome.scripting.executeScript({target:{tabId}, world:'MAIN', ...spec});
   return frame.result;
@@ -35,6 +45,12 @@ async function loadChoices() {
       for (const food of foods) select.add(new Option((food.reserved ? 'رزرو شده · ' : '') + food.label, food.key));
       select.value = foods.find(f => f.key === old[i]?.key)?.key || foods.find(f => f.reserved)?.key || foods[0].key;
       row.append(select);
+    } else {
+      // Menu not published yet: the runner will pick the first main food.
+      const note = document.createElement('small');
+      note.className = 'menu-note';
+      note.textContent = 'منو هنوز منتشر نشده؛ اولین غذای اصلی رزرو می‌شود';
+      row.append(note);
     }
     el('days').append(row);
   });
@@ -47,8 +63,11 @@ async function sync() {
   el('stop').hidden = !state.running;
   el('note').textContent = state.note;
   const summary = [];
-  if (state.attempts) summary.push('دفعات ارسال ثبت: ' + state.attempts.toLocaleString('fa'));
+  summary.push('دفعات ارسال ثبت: ' + (state.attempts ?? 0).toLocaleString('fa'));
+  summary.push('دفعات بررسی: ' + (state.polls ?? 0).toLocaleString('fa'));
   if (state.done.length) summary.push('تأییدشده: ' + state.done.join('، '));
+  if (state.lastMessage) summary.push('پیام سامانه: ' + state.lastMessage);
+  for (const [day, label] of Object.entries(state.chosen || {})) summary.push(days[day] + ': ' + label);
   el('progress').textContent = summary.join(' | ');
   if (needsChoices) {
     try { await loadChoices(); }
@@ -67,7 +86,9 @@ el('choices').onsubmit = async e => {
   try {
     const targets = [...el('days').children].flatMap((row, day) => row.querySelector('input').checked ?
       [{day, key:row.querySelector('select')?.value || ''}] : []);
-    await call('start', {signature:menu.signature, targets});
+    const opensAt = nextOccurrence(el('opensAt').value);
+    localStorage.setItem('utLunchOpensAt', el('opensAt').value);
+    await call('start', {signature:menu.signature, targets, opensAt});
     await sync();
   } catch (error) {problem(error);}
   finally {el('start').disabled = false;}
@@ -79,6 +100,7 @@ el('stop').onclick = async () => {try {await call('stop'); await sync();} catch 
     throw Error('افزونه را روی تب رزرو غذای دانشگاه تهران باز کن.');
   }
   tabId = tab.id;
+  el('opensAt').value = localStorage.getItem('utLunchOpensAt') || '';
   await execute({files:['runner.js']});
   await sync();
   timer = setInterval(() => {
