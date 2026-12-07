@@ -6,7 +6,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs
 import httpx
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from auth import Auth, guard
+from auth import Auth, guard, new_http
 from client import parse_menu, parse_catalog, Client
 from models import Job, Menu, PortalError, TemporaryError, UncertainWrite, StopJob, AccountChoice
 from scheduler import Scheduler
@@ -93,6 +93,12 @@ class Tests(unittest.TestCase):
         self.assertEqual(c.reads,0)
     def test_guard(self):
         with self.assertRaises(PortalError):guard(httpx.Request('GET','https://example.com/'))
+    def test_dining_and_sign_in_skip_system_proxies(self):
+        with patch.dict('os.environ', {'HTTPS_PROXY': 'http://127.0.0.1:9', 'NO_PROXY': ''}), new_http() as session:
+            self.assertFalse(session.trust_env)
+            for url in ('https://dining2.ut.ac.ir/Reserves', 'https://sso1.ut.ac.ir/'):
+                for hook in session.event_hooks['request']:
+                    hook(session.build_request('GET', url))
     def test_account_selection_and_reauth(self):
         login='<form><input name="Username"><input name="Password"><input name="ReturnUrl" value="continuation"><input name="__RequestVerificationToken" value="csrf"></form>'
         selection='<form action="/Account/OAuth2UserSelectReturn"><input name="__RequestVerificationToken" value="csrf2"><input name="oAuth2ReturnedCode" value="fresh"><div><input name="selectedUser" value="a"><label>Account A</label></div><div><input name="selectedUser" value="b"><label>Account B</label></div></form>'

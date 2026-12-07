@@ -48,8 +48,9 @@ def guard(request):
         raise PortalError('Unexpected authentication redirect; stopped for safety.')
 
 def new_http():
+    # Both allowed UT hosts need a direct connection when Windows has a system proxy.
     return httpx.Client(timeout=httpx.Timeout(TIMEOUT),follow_redirects=True,max_redirects=15,
-                        event_hooks={'request':[guard]},headers={'User-Agent':'Mozilla/5.0 UT-Dining-Desktop/0.3'},trust_env=True)
+                        event_hooks={'request':[guard]},headers={'User-Agent':'Mozilla/5.0 UT-Dining-Desktop/0.3'},trust_env=False)
 
 def checked(r):
     if r.status_code == 429: raise StopJob('Server rate limit (429); stopped.')
