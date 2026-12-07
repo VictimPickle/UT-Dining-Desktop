@@ -1,11 +1,13 @@
 import re
 from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
+from pathlib import Path
 from urllib.parse import urlencode
 import httpx
-from auth import Auth, soup
+from auth import Auth, credential_scope, soup
 from config import BASE, AUTO_REAUTH, WRITE_RESPONSE_TIMEOUT
 from models import Meal, MealKey, Menu, PortalError, SessionExpired, TemporaryError, UncertainWrite, StopJob
+from recovery import LocalJournal
 
 # Stable identity: ignore reservation row ID, volatile fulfillment dates and DOM UUID.
 ID_RE=re.compile(r'^rr\d+fp(\d+)dd(\d{4}_\d{2}_\d{2})ppp\d{2}-\d{2}dt\d{4}_\d{2}_\d{2}ppp\d{2}-\d{2}me(\d+)dm(\d+)fo(\d+)ftf.*?rest(\d+)$')
@@ -61,6 +63,10 @@ def parse_catalog(html):
 
 class Client:
     def __init__(self,auth=None): self.auth=auth or Auth(); self.http=self.auth.http
+
+    def reservation_journal(self):
+        scope = credential_scope(self.auth.account_hash)
+        return LocalJournal(Path.home() / '.ut-dining-desktop' / f'{scope}.json')
 
     def request(self,method,path,data=None,write=False):
         headers={}

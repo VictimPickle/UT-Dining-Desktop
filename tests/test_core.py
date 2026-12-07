@@ -72,7 +72,7 @@ class Tests(unittest.TestCase):
         c=FakeClient([UncertainWrite('lost')]);s=Scheduler(c,lambda _:None)
         with patch.object(s,'wait'):
             with self.assertRaises(StopJob):s.run(job())
-        self.assertEqual(c.submits,1);self.assertEqual(c.reads,3)
+        self.assertEqual(c.submits,1);self.assertEqual(c.reads,5)
     def test_lost_response_verified(self):
         c=FakeClient([UncertainWrite('lost')]);s=Scheduler(c,lambda _:None)
         with patch.object(s,'wait',side_effect=lambda _:setattr(c,'current',parse_menu(html(True)))):self.assertIn('verified',s.run(job()))

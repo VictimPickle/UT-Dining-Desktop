@@ -24,6 +24,12 @@ def credentials():
     if not u or not p: raise PortalError('Save credentials first.')
     return u,p
 
+def credential_scope(account_hash):
+    username = vault().get_password(SERVICE, 'username')
+    if not username or not account_hash:
+        raise PortalError('Sign in before starting reservations.')
+    return hashlib.sha256(f'{username.strip().casefold()}:{account_hash}'.encode()).hexdigest()
+
 def forget_credentials():
     k=vault()
     for key in ('username','password'):

@@ -1,9 +1,12 @@
 import unittest
 from datetime import date, timedelta
 from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Event
 from models import WeeklyJob, Meal, MealKey, Menu, TemporaryError, UncertainWrite, StopJob
 from preferences import week_days
+from recovery import LocalJournal
 from watcher import Watcher, Task, POLL_SECONDS
 
 START = date(2026, 11, 28)
@@ -31,6 +34,7 @@ class Portal:
         action=action.pop(0) if action else 'ok'
         if action=='lost': raise UncertainWrite('lost')
         if action=='false': return replace(self.menu(job.group,job.restaurant,'current'),outcome='false',message='retry')
+        if action=='pending': return replace(self.menu(job.group,job.restaurant,'current'),outcome='false',message='Too many reservations pending')
         self.booked.add(key); self.balance-=100
         if action=='lost-success': raise UncertainWrite('lost')
         return replace(self.menu(job.group,job.restaurant,'current'),outcome='true')
@@ -39,9 +43,10 @@ def task(group='l', days=(0,1), rests=('a','b'),attempts=7):
     return Task(WeeklyJob(group,'1',tuple((r,r.upper()) for r in rests),DAYS,80,5,attempts),tuple(DAYS[i] for i in days),group)
 
 class WatcherTests(unittest.TestCase):
-    def run_watch(self,p,ts,wait=True,preview=False,on_pause=None,clock=lambda:START):
+    def run_watch(self,p,ts,wait=True,preview=False,on_pause=None,clock=lambda:START,journal=None):
         self.pauses=[]; self.notifications=[]; self.snapshots=[]
-        w=Watcher(p,lambda _:None,Event(),clock=clock,update=self.snapshots.append,notify=self.notifications.append)
+        w=Watcher(p,lambda _:None,Event(),clock=clock,update=self.snapshots.append,
+                  notify=self.notifications.append,journal=journal)
         def pause(seconds):
             self.pauses.append(seconds)
             if len(self.pauses)>20: raise AssertionError('unexpected endless polling')
@@ -74,6 +79,60 @@ class WatcherTests(unittest.TestCase):
         p=Portal(); p.available={('l','a',DAYS[0]),('l','b',DAYS[0]),('l','b',DAYS[1])}; p.failures[('l','a',DAYS[0])]=['lost']; t=task(); self.run_watch(p,[t]); self.assertEqual(p.submits,[('l','a',DAYS[0]),('l','b',DAYS[1])]); self.assertEqual(t.results[DAYS[0]].status,'نیازمند بررسی')
     def test_lost_success_verified(self):
         p=Portal(); p.available={('l','a',DAYS[0]),('l','b',DAYS[0])}; p.failures[('l','a',DAYS[0])]=['lost-success']; t=task(days=(0,)); self.run_watch(p,[t]); self.assertEqual(len(p.submits),1); self.assertEqual(t.results[DAYS[0]].status,'رزرو شده')
+
+    def test_pending_failure_confirms_at_last_check_without_retry(self):
+        key = ('l', 'a', DAYS[0])
+        portal = Portal()
+        portal.available.add(key)
+        portal.failures[key] = ['pending']
+        plan = task(days=(0,))
+
+        def finish_after_150_seconds(delay, watcher):
+            self.assertEqual(portal.submits, [key])
+            if sum(self.pauses) == 150:
+                portal.booked.add(key)
+
+        self.run_watch(portal, [plan], on_pause=finish_after_150_seconds)
+        self.assertEqual(self.pauses, [10, 20, 40, 80])
+        self.assertEqual(portal.submits, [key])
+        self.assertEqual(plan.results[DAYS[0]].status, 'رزرو شده')
+
+    def test_restart_checks_pending_restaurant_before_new_selection(self):
+        first = ('l', 'a', DAYS[0])
+        alternative = ('l', 'b', DAYS[0])
+        portal = Portal()
+        portal.available.update((first, alternative))
+        portal.failures[first] = ['lost']
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'pending.json'
+            self.run_watch(portal, [task(days=(0,))], journal=LocalJournal(path),
+                           on_pause=lambda _, watcher: watcher.stop.set())
+            self.assertEqual(LocalJournal(path).get('l', DAYS[0]), ['a', 'A'])
+            portal.booked.add(first)
+            plan = task(days=(0,), rests=('b',))
+            self.run_watch(portal, [plan], journal=LocalJournal(path))
+            self.assertIsNone(LocalJournal(path).get('l', DAYS[0]))
+        self.assertEqual(portal.submits, [first])
+        self.assertEqual(plan.results[DAYS[0]].status, 'رزرو شده')
+
+    def test_reserve_now_recovers_after_server_backoff(self):
+        portal = Portal()
+        key = ('l', 'a', DAYS[0])
+        portal.available.add(key)
+        catalog = portal.catalog
+        tries = 0
+
+        def temporarily_busy():
+            nonlocal tries
+            tries += 1
+            if tries == 1:
+                raise TemporaryError('busy', retry_after=90)
+            return catalog()
+
+        portal.catalog = temporarily_busy
+        self.run_watch(portal, [task(days=(0,))], wait=False)
+        self.assertEqual(self.pauses, [90])
+        self.assertEqual(portal.submits, [key])
     def test_retry_limit_and_fallback(self):
         p=Portal(); p.available={('l','a',DAYS[0]),('l','b',DAYS[0])}; p.failures[('l','a',DAYS[0])]=['false']*3; t=task(days=(0,),attempts=3); self.run_watch(p,[t]); self.assertEqual(p.submits,[('l','a',DAYS[0])]*3+[('l','b',DAYS[0])])
     def test_wrong_week_no_write(self):
