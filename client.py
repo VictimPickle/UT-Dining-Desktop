@@ -1,9 +1,10 @@
 import re
-from datetime import date
+from datetime import date, datetime, timezone
+from email.utils import parsedate_to_datetime
 from urllib.parse import urlencode
 import httpx
 from auth import Auth, soup
-from config import BASE, AUTO_REAUTH
+from config import BASE, AUTO_REAUTH, WRITE_RESPONSE_TIMEOUT
 from models import Meal, MealKey, Menu, PortalError, SessionExpired, TemporaryError, UncertainWrite, StopJob
 
 # Stable identity: ignore reservation row ID, volatile fulfillment dates and DOM UUID.
@@ -12,6 +13,19 @@ DIGITS=str.maketrans('۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩','012345678901234
 def integer(s):
     s=s.translate(DIGITS).replace(',','').replace('٬','').strip()
     return int(s) if re.fullmatch(r'\d+',s) else None
+
+def retry_after(value):
+    if value.isascii() and value.isdecimal():
+        return int(value)
+    if value:
+        try:
+            target = parsedate_to_datetime(value)
+            if target.tzinfo is None:
+                target = target.replace(tzinfo=timezone.utc)
+            return max(0, (target - datetime.now(timezone.utc)).total_seconds())
+        except (ValueError, TypeError, OverflowError):
+            pass
+    return None
 
 def parse_menu(html):
     s=soup(html); credit=s.select_one('#reserveCredit'); week=s.select_one('#TopDateDiv')
@@ -47,10 +61,19 @@ def parse_catalog(html):
 
 class Client:
     def __init__(self,auth=None): self.auth=auth or Auth(); self.http=self.auth.http
+
     def request(self,method,path,data=None,write=False):
         headers={}
         if method=='POST': headers={'Origin':BASE,'Referer':BASE+'/Reserves','X-Requested-With':'XMLHttpRequest','Content-Type':'application/x-www-form-urlencoded; charset=UTF-8'}
-        try: r=self.http.request(method,BASE+path,content=urlencode(data) if data else None,headers=headers,follow_redirects=not write)
+        options = {}
+        if write:
+            timeouts = self.http.timeout.as_dict()
+            if timeouts['read'] is not None:
+                timeouts['read'] = max(timeouts['read'], WRITE_RESPONSE_TIMEOUT)
+            options['timeout'] = httpx.Timeout(**timeouts)
+        try:
+            r = self.http.request(method, BASE + path, content=urlencode(data) if data else None,
+                                  headers=headers, follow_redirects=not write, **options)
         except (httpx.TimeoutException,httpx.TransportError):
             if write: raise UncertainWrite('Reservation response lost; server may still be processing.') from None
             raise TemporaryError('Network request failed or timed out.') from None
@@ -58,12 +81,13 @@ class Client:
             if write: raise UncertainWrite('Session changed during submission.')
             raise SessionExpired('Session expired.')
         if write and 300<=r.status_code<400: raise UncertainWrite('Unexpected redirect during submission.')
-        if r.status_code==429:
-            # Stop rather than speculate about the server's permitted retry interval.
-            raise StopJob('Server rate limit (429); stopped. Retry manually later.')
-        if r.status_code>=500:
-            if write: raise UncertainWrite(f'HTTP {r.status_code} during submission; outcome unknown.')
-            raise TemporaryError(f'Server HTTP {r.status_code}.')
+        if r.status_code==429 or r.status_code>=500:
+            delay = retry_after(r.headers.get('Retry-After', ''))
+            if r.status_code==429 and delay is None:
+                raise StopJob('Server rate limit (429); stopped. Retry manually later.')
+            if write:
+                raise UncertainWrite(f'HTTP {r.status_code} during submission; outcome unknown.', delay or 0)
+            raise TemporaryError(f'Server HTTP {r.status_code}.', delay or 0)
         if r.status_code!=200: raise StopJob(f'Unexpected HTTP {r.status_code}; stopped.')
         return r
     def read(self,method,path,data=None):

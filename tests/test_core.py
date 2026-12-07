@@ -8,7 +8,7 @@ import httpx
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from auth import Auth, guard
 from client import parse_menu, parse_catalog, Client
-from models import Job, Menu, PortalError, UncertainWrite, StopJob, AccountChoice
+from models import Job, Menu, PortalError, TemporaryError, UncertainWrite, StopJob, AccountChoice
 from scheduler import Scheduler
 
 RAW='rr0fp187dd2026_12_02ppp00-00dt2026_12_02ppp00-00me1dm1fo2570ftf2026_01_11ppp10-00ftt2026_01_11ppp15-59gff2026_01_11ppp10-00gft2026_01_11ppp15-59rest173'
@@ -42,6 +42,23 @@ class Tests(unittest.TestCase):
             self.assertEqual(req.url.path,'/Reserves/Index');self.assertEqual(parse_qs(req.content.decode())['DataId[]'],[RAW+'tfco1pco0options||diet:0']);return httpx.Response(200,text=html(True,outcome='true',message='ok'))
         with httpx.Client(transport=httpx.MockTransport(handler)) as h:
             c=Client(Auth(h));r=c.submit(job(),next(iter(parse_menu(html()).meals.values())));self.assertEqual(r.outcome,'true')
+    def test_server_retry_after_protects_reads_and_uncertain_writes(self):
+        requests = []
+        def overloaded(request):
+            requests.append(request)
+            return httpx.Response(503, headers={'Retry-After': '125'})
+        with httpx.Client(transport=httpx.MockTransport(overloaded)) as http:
+            client = Client(Auth(http))
+            with self.assertRaises(TemporaryError) as read_error:
+                client.catalog()
+            meal = next(iter(parse_menu(html()).meals.values()))
+            with self.assertRaises(UncertainWrite) as write_error:
+                client.submit(job(), meal)
+        self.assertEqual(read_error.exception.retry_after, 125)
+        self.assertEqual(write_error.exception.retry_after, 125)
+        self.assertEqual([request.method for request in requests], ['GET', 'POST'])
+        self.assertEqual(requests[1].extensions['timeout']['read'], 150)
+        self.assertEqual(requests[1].extensions['timeout']['connect'], requests[0].extensions['timeout']['connect'])
     def test_retry_explicit_error_then_success(self):
         c=FakeClient([parse_menu(html(message='temporary',outcome='false')),parse_menu(html(True,outcome='true',message='ok'))]);s=Scheduler(c,lambda _:None)
         with patch.object(s,'wait') as wait:self.assertIn('Reserved',s.run(job()));wait.assert_called_once_with(5)

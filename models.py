@@ -1,7 +1,10 @@
 from dataclasses import dataclass
 from datetime import date
 
-class PortalError(Exception): pass
+class PortalError(Exception):
+    def __init__(self, message, retry_after=0):
+        super().__init__(message)
+        self.retry_after = retry_after
 class SessionExpired(PortalError): pass
 class TemporaryError(PortalError): pass
 class UncertainWrite(PortalError): pass
