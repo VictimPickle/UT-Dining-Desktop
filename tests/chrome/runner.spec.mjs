@@ -264,7 +264,7 @@ test('recovers from early server errors while detecting the week', async ({ page
     await waitIdle(page);
     expect((await portal.reserved()).has(rawFor(0))).toBe(true);
     const st = await page.evaluate(() => window.utLunchQueueV1.state());
-    expect(st.note).toBe('تمام ناهارهای انتخاب‌شده تأیید شدند.');
+    expect(st.note).toBe('تمام وعده‌های انتخاب‌شده تأیید شدند.');
   } finally {
     await portal.close();
   }

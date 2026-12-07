@@ -1,9 +1,29 @@
 {
   "manifest_version": 3,
-  "name": "رزرو ناهار دانشگاه تهران",
-  "description": "رزرو روزهای انتخابی با یک ثبت بعد از باز شدن هفته",
-  "version": "1.1.0",
-  "permissions": ["scripting"],
-  "host_permissions": ["https://dining2.ut.ac.ir/*", "https://dining.ut.ac.ir/*"],
-  "action": {"default_title": "رزرو ناهار", "default_popup": "popup.html"}
+  "name": "رزرو غذای دانشگاه تهران",
+  "description": "رزرو ناهار و شام و بررسی خودکار ظرفیت هر پنج دقیقه",
+  "version": "1.2.0",
+  "permissions": [
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://dining2.ut.ac.ir/*",
+    "https://dining.ut.ac.ir/*"
+  ],
+  "action": {
+    "default_title": "رزرو غذا",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png",
+      "48": "icons/48.png",
+      "128": "icons/128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  }
 }

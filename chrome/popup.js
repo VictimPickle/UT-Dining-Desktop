@@ -28,7 +28,7 @@ async function loadChoices() {
     checked: row.querySelector('input').checked, key: row.querySelector('select')?.value
   }));
   menu = await call('catalog');
-  el('location').textContent = [menu.restaurant, menu.week && 'هفتهٔ ' + menu.week].filter(Boolean).join(' · ');
+  el('location').textContent = [menu.meal, menu.restaurant, menu.week && 'هفتهٔ ' + menu.week].filter(Boolean).join(' · ');
   el('days').textContent = '';
   days.forEach((day, i) => {
     const row = document.createElement('div'), label = document.createElement('label');
@@ -63,6 +63,7 @@ async function sync() {
   el('stop').hidden = !state.running;
   el('note').textContent = state.note;
   const summary = [];
+  if (state.lastChecked) summary.push('آخرین بررسی: ' + new Date(state.lastChecked).toLocaleTimeString('fa-IR'));
   summary.push('دفعات ارسال ثبت: ' + (state.attempts ?? 0).toLocaleString('fa'));
   summary.push('دفعات بررسی: ' + (state.polls ?? 0).toLocaleString('fa'));
   if (state.done.length) summary.push('تأییدشده: ' + state.done.join('، '));
@@ -83,15 +84,16 @@ function problem(error) {
 el('choices').onsubmit = async e => {
   e.preventDefault();
   el('start').disabled = true;
+  el('wait').disabled = true;
   try {
     const targets = [...el('days').children].flatMap((row, day) => row.querySelector('input').checked ?
       [{day, key:row.querySelector('select')?.value || ''}] : []);
     const opensAt = nextOccurrence(el('opensAt').value);
     localStorage.setItem('utLunchOpensAt', el('opensAt').value);
-    await call('start', {signature:menu.signature, targets, opensAt});
+    await call('start', {signature:menu.signature, targets, opensAt, waiting:e.submitter?.id === 'wait'});
     await sync();
   } catch (error) {problem(error);}
-  finally {el('start').disabled = false;}
+  finally {el('start').disabled = false; el('wait').disabled = false;}
 };
 el('stop').onclick = async () => {try {await call('stop'); await sync();} catch (error) {problem(error);}};
 (async () => {

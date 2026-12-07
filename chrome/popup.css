@@ -1,6 +1,8 @@
 * {box-sizing:border-box}
 body {margin:0;width:355px;background:#f6f7f3;color:#193730;font:14px/1.65 Tahoma,Arial,sans-serif}
 main {padding:19px}
+header img {float:left;border-radius:10px}
+#wait {background:#e2eee8;color:#175342;margin-top:6px}
 header span,small {display:block;color:#546a61;font-size:12px}
 h1 {margin:0;font-size:24px}
 p {margin:6px 0 14px}

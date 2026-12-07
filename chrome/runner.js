@@ -19,11 +19,32 @@
     }
     return JSON.stringify([...ids, week]);
   }
+  function waitForMenu(j, fastDelay) {
+    if (!j.waiting) return pause(fastDelay);
+    return new Promise(resolve => {
+      const finish = () => { j.wake = null; resolve(); };
+      const timer = setTimeout(finish, 300000);
+      j.wake = () => { clearTimeout(timer); finish(); };
+    });
+  }
+  function selectedMeal() {
+    const group = byId('PersonGroup');
+    const label = norm(group.selectedOptions[0]?.textContent);
+    if (label.includes('شام') || group.value === '284') return 'شام';
+    if (/ناهار|نهار/.test(label) || group.value === '283') return 'ناهار';
+    throw Error('گروه ناهار یا شام را در سامانه انتخاب کنید.');
+  }
   function options(root = byId('mainTable')) {
     const menu = days.map(() => []);
     const rest = byId('Restaurant').value;
     // The portal renders each meal twice. Its phone layout labels rows by day and meal.
-    const allBoxes = [...root.querySelectorAll(boxSelector)];
+    const mealType = selectedMeal();
+    const copiesById = new Map();
+    for (const box of root.querySelectorAll(boxSelector)) {
+      const base = box.id.split('---')[0];
+      if (!copiesById.has(base)) copiesById.set(base, []);
+      copiesById.get(base).push(box);
+    }
     for (const phone of root.querySelectorAll('.PhoneView')) {
       let day = -1;
       for (const row of phone.children) {
@@ -31,7 +52,8 @@
           day = days.findIndex(d => norm(d) === norm(row.querySelector('.day')?.textContent));
           continue;
         }
-        if (day < 0 || !['ناهار', 'نهار'].includes(norm(row.querySelector('.reserveFoodMeal .TimeMeal')?.textContent))) continue;
+        const rowMeal = norm(row.querySelector('.reserveFoodMeal .TimeMeal')?.textContent).replace('نهار', 'ناهار');
+        if (day < 0 || rowMeal !== mealType) continue;
         for (const cell of row.querySelectorAll('.WeekMeal')) {
           let main = false;
           for (const item of cell.children) {
@@ -45,7 +67,7 @@
             const key = match.slice(1).join('/');
             if (menu[day].some(x => x.key === key)) continue;
             // A parsed document has no layout, so the visible-copy check cannot work; fall back to the first copy.
-            const copies = allBoxes.filter(n => n.id.split('---')[0] === raw);
+            const copies = copiesById.get(raw);
             const box = copies.find(n => n.closest('.foodMainCnt')?.getClientRects().length) || source;
             const flag = (box.dataset.prechecked || '').toLowerCase();
             if (!['true','false'].includes(flag) || !/^\d+$/.test(box.dataset.precount || '')) throw Error('وضعیت رزرو غذا از صفحه قابل خواندن نیست.');
@@ -62,7 +84,7 @@
   }
   function catalog() {
     const signature = context();
-    return {signature, restaurant: byId('Restaurant').selectedOptions[0]?.textContent.trim(),
+    return {signature, meal: selectedMeal(), restaurant: byId('Restaurant').selectedOptions[0]?.textContent.trim(),
       week: byId('TopDateDiv').textContent.match(/\d{4}\/\d{1,2}\/\d{1,2}/)?.[0] || '',
       menu: options().map(row => row.map(({key, label, reserved}) => ({key, label, reserved})))};
   }
@@ -89,6 +111,11 @@
     });
   }
   // Light single-endpoint poll: returns the menu HTML of one week without touching the page.
+  function retryDelay(header) {
+    if (!header) return 0;
+    const ms = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+    return Number.isFinite(ms) ? Math.max(ms, 0) : 0;
+  }
   function poll(path) {
     const personGroupId = byId('PersonGroup').value;
     const restId = byId('Restaurant').value;
@@ -99,7 +126,7 @@
       headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest'},
       body: new URLSearchParams({personGroupId, restId, isKiosk: 'false'}),
       signal: controller.signal,
-    }).then(r => r.text().then(html => ({code: r.status, html, retry: 0, login: /name=["']Password["']/i.test(html)})))
+    }).then(r => r.text().then(html => ({code: r.status, html, retry: retryDelay(r.headers.get('Retry-After')), login: /name=["']Password["']/i.test(html)})))
       .catch(() => ({code: 0, html: '', retry: 0, login: false}))
       .finally(() => clearTimeout(timer));
   }
@@ -187,7 +214,7 @@
         }
         status.note = 'منتظر زمان باز شدن · ' + hhmm(j.opensAt);
         const pending = j.targets.filter(t => !status.done.includes(days[t.day]));
-        if (pending.length) {
+        if (pending.length && selectedMeal() === 'ناهار') {
           const doc = new DOMParser().parseFromString((await poll(path)).html, 'text/html');
           const menu = options(doc.getElementById('mainTable') || doc.body);
           const visible = pending.every(t => menu[t.day].some(x => (x.key === t.key || !t.key) && !x.reserved));
@@ -249,36 +276,35 @@
     for (;;) {
       if (j.stop) return;
       if (reply.code === 200) {
+        if (reply.login) throw Error('برای ادامه دوباره وارد سامانه شوید.');
+        checkScope(j);
         const doc = new DOMParser().parseFromString(reply.html, 'text/html');
+        if (doc.querySelector('.PhoneView')) status.lastChecked = Date.now();
         const menu = options(doc.getElementById('mainTable') || doc.body);
+        for (const t of j.targets) {
+          if (!status.done.includes(days[t.day]) && menu[t.day].some(x => (x.key === t.key || !t.key) && x.reserved)) {
+            status.done.push(days[t.day]);
+          }
+        }
         const pending = j.targets.filter(t => !status.done.includes(days[t.day]));
         if (!pending.length) break;
-        if (pending.every(t => menu[t.day].some(x => (x.key === t.key || !t.key) && x.reserved))) {
-          for (const t of pending) status.done.push(days[t.day]);
-          break;
-        }
         const ready = pending.filter(t => menu[t.day].some(x => (x.key === t.key || !t.key) && !x.reserved && !x.box.disabled));
         if (!ready.length) {
           status.polls++;
           if (!fastSince.t) fastSince.t = Date.now();
-          if (Date.now() - fastSince.t >= 1200000) throw Error('بعد از ۲۰ دقیقهٔ انتظار، غذای قابل رزرو ظاهر نشد.');
-          status.note = 'در انتظار باز شدن رزرو';
-          await pause(1200 + Math.random() * 600);
+          if (!j.waiting && Date.now() - fastSince.t >= 1200000) throw Error('بعد از ۲۰ دقیقهٔ انتظار، غذای قابل رزرو ظاهر نشد.');
+          status.note = j.waiting ? 'منتظر باز شدن رزرو · بررسی مجدد پس از ۵ دقیقه' : 'در انتظار باز شدن رزرو';
+          await waitForMenu(j, 1200 + Math.random() * 600);
+          if (j.stop) return;
+          checkScope(j);
           reply = await poll(path);
           continue;
         }
         // After an uncertain submit, verify twice (>=3000 ms apart, first >=3000 ms after the
         // submit ended) that the target is still unreserved before allowing a new submit.
         if (j.uncertain && j.uncertain.checks < 2) {
-          // Days the write already landed on are done; only the rest need the checks.
-          for (const t of pending) {
-            if (menu[t.day].some(x => (x.key === t.key || !t.key) && x.reserved)) status.done.push(days[t.day]);
-          }
-          const rest = j.targets.filter(t => !status.done.includes(days[t.day]));
-          if (!rest.length) break;
           status.note = 'پاسخ ثبت نامشخص است؛ وضعیت را دوباره بررسی می‌کنم';
-          if (Date.now() >= j.uncertain.until &&
-              rest.every(t => !menu[t.day].some(x => (x.key === t.key || !t.key) && x.reserved))) {
+          if (Date.now() >= j.uncertain.until) {
             j.uncertain.checks++;
             j.uncertain.until = Date.now() + 3000;
           }
@@ -292,9 +318,10 @@
         window.showReservePage(reply.html);
         checkScope(j);
         const chosen = [];
+        const renderedMenu = options();
         for (const t of ready) {
-          const row = options()[t.day];
-          const meal = (t.key && row.find(x => x.key === t.key)) || row[0];
+          const row = renderedMenu[t.day];
+          const meal = t.key ? row.find(x => x.key === t.key) : row.find(x => !x.box.disabled && !x.reserved);
           if (!meal) continue;
           if (meal.reserved) { status.done.push(days[t.day]); continue; }
           if (!meal.box.disabled) {
@@ -310,8 +337,10 @@
           throw Error('انتخاب روی صفحه تأیید نشد.');
         }
         if (!chosen.length) {
-          status.note = 'در انتظار باز شدن رزرو';
-          await pause(1200 + Math.random() * 600);
+          status.note = j.waiting ? 'منتظر باز شدن رزرو · بررسی مجدد پس از ۵ دقیقه' : 'در انتظار باز شدن رزرو';
+          await waitForMenu(j, 1200 + Math.random() * 600);
+          if (j.stop) return;
+          checkScope(j);
           reply = await poll(path);
           continue;
         }
@@ -335,7 +364,6 @@
           if (texts[1] === 'false') {
             // Explicit failure (e.g. concurrency): the write did not land, so retry the burst fast.
             status.note = 'ثبت انجام نشد؛ دوباره تلاش می‌کنم';
-            await pause(300 + Math.random() * 600);
             reply = {code: 200, html: submit.html, retry: 0, login: false};
             continue;
           }
@@ -372,20 +400,21 @@
       }
       if (reply.code === 0 || reply.code >= 500) {
         status.note = 'پاسخ نادرست از سرور؛ دوباره تلاش می‌کنم';
-        await pause(1000 + Math.random() * 1000);
+        await waitForMenu(j, 1000 + Math.random() * 1000);
+        if (j.stop) return;
         reply = await poll(path);
         continue;
       }
       reply = await poll(path);
     }
-    if (!j.stop) status.note = 'تمام ناهارهای انتخاب‌شده تأیید شدند.';
+    if (!j.stop) status.note = 'تمام وعده‌های انتخاب‌شده تأیید شدند.';
   }
-  function start({signature, targets, opensAt = null, maxSubmits = 15, minRateWait = 60000}) {
+  function start({signature, targets, waiting = false, opensAt = null, maxSubmits = 15, minRateWait = 60000}) {
     if (job) throw Error('صف در حال اجراست.');
     if (signature !== context()) throw Error('صفحه تغییر کرده. افزونه را ببند و دوباره باز کن.');
     const ordered = targets.slice().sort((a,b) => a.day - b.day);
     if (!ordered.length || ordered.some(t => !Number.isInteger(t.day) || !days[t.day])) throw Error('حداقل یک روز را انتخاب کن.');
-    const j = {signature, targets: ordered, own: new Set(), stop: false, opensAt, maxSubmits, minRateWait};
+    const j = {signature, targets: ordered, own: new Set(), stop: false, waiting, opensAt: waiting ? null : opensAt, maxSubmits, minRateWait};
     checkScope(j);
     job = j;
     status = {running: true, note: 'در حال شروع', done: [], attempts: 0, polls: 0, lastMessage: '', chosen: {}};
@@ -407,6 +436,7 @@
   function stop(message) {
     if (job) {
       job.stop = true;
+      job.wake?.();
       status.note = message || 'تلاش‌های بعدی متوقف شدند.';
     }
   }

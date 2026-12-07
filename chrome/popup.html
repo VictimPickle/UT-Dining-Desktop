@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="fa" dir="rtl"><meta charset="utf-8"><title>رزرو ناهار</title>
+<html lang="fa" dir="rtl"><meta charset="utf-8"><title>رزرو غذا</title>
 <link rel="stylesheet" href="popup.css">
 <main>
-<header><span>تغذیه دانشگاه تهران</span><h1>رزرو ناهار</h1></header>
+<header><img src="icons/48.png" width="44" height="44" alt=""><span>تغذیه دانشگاه تهران</span><h1>رزرو غذا</h1></header>
 <p id="location"></p>
 <form id="choices" hidden><div id="days"></div>
 <div class="row"><label for="opensAt">زمان باز شدن رزرو (اختیاری)</label><input type="time" id="opensAt"></div>
-<button id="start" type="submit">رزرو روزهای انتخابی</button></form>
+<button id="start" type="submit">رزرو روزهای انتخابی</button><button id="wait" type="submit">انتظار برای باز شدن · هر ۵ دقیقه</button></form>
 <section aria-live="polite"><strong id="note">در حال خواندن صفحه…</strong><small id="progress"></small></section>
 <button id="stop" hidden>توقف تلاش‌ها</button>
 <script src="popup.js"></script>

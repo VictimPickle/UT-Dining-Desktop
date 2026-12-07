@@ -79,6 +79,12 @@ test('shows the unpublished-menu note for days with no foods', async ({ page }) 
   await expect(notes.first()).toHaveText('منو هنوز منتشر نشده؛ اولین غذای اصلی رزرو می‌شود');
 });
 
+test('waiting button starts a five-minute watch', async ({ page }) => {
+  await loadPopup(page);
+  await page.click('#wait');
+  expect(await page.evaluate(() => window.__popupTest.startCalls[0].waiting)).toBe(true);
+});
+
 test('shows polls, last message and chosen food', async ({ page }) => {
   await loadPopup(page, { stateValue: {
     running: true, polls: 12, attempts: 2, lastMessage: 'خطای همزمانی',
